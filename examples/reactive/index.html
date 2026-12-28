@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Field lab · GroundsJS</title>
+  <!-- Added the inline GroundsJS icon. -->
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f1b24'/%3E%3Cpath fill='%23ffd387' d='M3 11 16 4l13 7-13 7z'/%3E%3Cpath fill='none' stroke='%23ffd387' stroke-width='2' d='m3 16 13 7 13-7M3 21l13 7 13-7'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./lab.css">
+  <script type="importmap">
+    {"imports":{
+      "three":"../../vendor/three/build/three.module.js",
+      "three/addons/":"../../vendor/three/examples/jsm/"
+    }}
+  </script>
+</head>
+<body>
+  <canvas aria-label="Interactive deformable ground" tabindex="0"></canvas>
+  <div id="loading" role="status">Preparing the ground…</div>
+  <header class="hud">
+    <div class="brand">
+      <svg width="30" height="28" viewBox="0 0 32 30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2 12 16 4l14 8-14 8zM2 17l14 8 14-8M2 22l14 7 14-7"/>
+        <path d="m8 12 8-4 8 4-8 4z" fill="currentColor" stroke="none"/>
+      </svg>
+      <span>Grounds<span class="accent">JS</span><small>FIELD LAB</small></span>
+    </div>
+    <div class="panel materials" role="group" aria-label="Surface">
+      <button data-material="snow">Snow</button>
+      <button data-material="mud">Mud</button>
+      <button data-material="sand">Dry sand</button>
+      <button data-material="wetSand">Wet sand</button>
+    </div>
+    <div class="panel tools">
+      <button id="light" title="Change light (L)" aria-label="Change light"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg><span>Day</span></button>
+      <button id="sound" title="Sound (M)" aria-label="Sound" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="off" d="m16 10 5 5m0-5-5 5"/><path class="on" d="M16 9q3 3 0 6m3-9q6 6 0 12"/></svg></button>
+      <button id="reset" title="Reset tracks and position (R)" aria-label="Reset"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></svg></button>
+      <button id="options" title="Controls and settings (H)" aria-label="Controls and settings" aria-controls="settings" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M3 7h3m4 0h11M3 17h11m4 0h3"/><circle cx="8" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></svg></button>
+    </div>
+  </header>
+  <aside class="panel hud" id="settings" aria-label="Field controls" hidden>
+    <div class="heading">Field controls<button id="close" aria-label="Close settings">×</button></div>
+    <div class="pickers">
+      <label>Detail <select id="quality"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
+      <label>View <select id="view"><option value="follow">Follow</option><option value="print">Print</option><option value="side">Side</option><option value="tracks">Tracks</option><option value="wide">Overview</option></select></label>
+      <label>Refill <select id="refill"><option value="off">Off</option><option value="wind">Wind</option><option value="snow">Fresh snow</option></select></label>
+      <label>Inspect <select id="inspect"><option value="0">Surface</option><option value="1">Compression</option><option value="2">Normal</option><option value="3">Water and pores</option><option value="4">Occlusion</option></select></label>
+    </div>
+    <table><thead><tr><th>Action</th><th>Keys</th><th>Gamepad</th></tr></thead>
+      <tbody>
+        <tr><td>Move / steer</td><td>W A S D</td><td>Left stick</td></tr>
+        <tr><td>Look / zoom</td><td>Drag / wheel</td><td>Right stick</td></tr>
+        <tr><td>Run</td><td>Shift</td><td>RB</td></tr>
+        <tr><td>Jump / brake</td><td>Space</td><td>A</td></tr>
+        <tr><td>Crouch</td><td>C</td><td>X</td></tr>
+        <tr><td>Lie down</td><td>X</td><td>B</td></tr>
+        <tr><td>Drive / exit</td><td>V</td><td>Y</td></tr>
+        <tr><td>Slide on sand</td><td>F</td><td>D-pad down</td></tr>
+        <tr><td>Surface</td><td>1 – 4</td><td>LB</td></tr>
+        <tr><td>Light</td><td>L</td><td>D-pad up</td></tr>
+        <tr><td>Reset</td><td>R</td><td>Back</td></tr>
+        <tr><td>Pause</td><td>P</td><td>Start</td></tr>
+      </tbody>
+    </table>
+    <p>Hold the brake and accelerate to spin the rear wheels. Press a pose key again to stand. Double-click to centre the camera.</p>
+    <small id="rig"></small>
+  </aside>
+  <footer class="hud">
+    <div class="panel readout">
+      <strong id="action">Standing</strong>
+      <span>Sink <b id="depth">0 cm</b></span>
+      <span>Grip <b id="grip">0%</b></span>
+      <span id="speed">0.0 m/s</span>
+    </div>
+    <div class="panel keys" id="keys"></div>
+  </footer>
+  <script type="module" src="./lab.js"></script>
+</body>
+</html>

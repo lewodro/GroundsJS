@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GroundsJS launch film</title>
+<meta name="description" content="Compare 58 ground surfaces for Three.js. Watch the 64.5-second film or drive the ball with WASD or drag.">
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+/* Changed the playback controls to the same face as the film. */
+body{margin:0;background:#0d1114;color:#fff;font:500 14px/1.26 "Inter Tight",sans-serif}
+main{width:min(100vw,177.77778vh);aspect-ratio:16/9;position:absolute;inset:0;margin:auto;overflow:hidden;touch-action:none}
+body.driving main{width:100%;height:100%;aspect-ratio:auto;cursor:grab}
+body.driving main:active{cursor:grabbing}
+canvas{display:block;position:absolute;width:100%;height:100%;pointer-events:none}
+#controls{position:fixed;inset:auto 0 0;padding:12px max(16px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom));display:flex;align-items:center;gap:6px;transition:opacity .25s}
+button,a,#hint{color:inherit;font:inherit;line-height:20px;text-decoration:none;background:#10171bd9;border:1px solid #ffffff3d;border-radius:22px;padding:8px 15px}
+button,a{cursor:pointer}
+button:hover,a:hover,:focus-visible{background:#f6f1e7;color:#181d20}
+#hint{margin-right:auto;pointer-events:none}
+#play{margin-right:auto}
+#hint:not([hidden])+#play{margin-right:0}
+.quiet #controls:not(:has(:focus-visible)):not(:hover){opacity:0}
+.clean #controls,[hidden]{display:none!important}
+#problem{position:fixed;inset:40% 10% auto;text-align:center;padding:1em;background:#1a2226}
+@media(max-width:600px){#controls{flex-wrap:wrap;justify-content:center;padding:8px;gap:4px}button,a,#hint{font-size:12px;padding:6px 11px}#hint{width:100%;text-align:center}}
+@media(max-aspect-ratio:3/4){
+ body:not(.driving) #controls{top:calc(50% + 28.125vw + 10px);bottom:auto;justify-content:center}
+ body:not(.driving) #play{margin-right:0}
+}
+@media(max-height:610px) and (orientation:landscape){
+ #controls{padding:3px max(10px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom))}
+ button,a,#hint{font-size:12px;padding:4px 11px;line-height:19px}
+ #hint{width:auto}
+}
+</style>
+<script type="importmap">{"imports":{"three":"../vendor/three/build/three.module.js"}}</script>
+</head>
+<body>
+<main aria-label="GroundsJS launch film">
+  <canvas id="view"></canvas><canvas id="type"></canvas>
+</main>
+<nav id="controls" aria-label="Playback" hidden>
+  <span id="hint" hidden>WASD or drag to steer</span>
+  <button id="play">Pause</button>
+  <button id="sound" aria-pressed="false">Sound off</button>
+  <button id="replay">Replay</button>
+  <button id="drive">Drive the ball</button>
+  <a href="./index.html">Surface lab</a>
+</nav>
+<div id="problem" role="alert" hidden></div>
+<script>
+window.film={ready:false,failure:null}
+window.addEventListener('error',e=>{
+  window.film.failure=e.message
+  const p=document.getElementById('problem')
+  p.textContent='Could not start the film. '+e.message
+  p.hidden=false
+})
+</script>
+<script type="module" src="./launch/player.js"></script>
+</body>
+</html>

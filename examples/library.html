@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ground library</title>
+<!-- Added the demo overview and inline site icon. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f1b24'/%3E%3Cpath fill='%23ffd387' d='M3 11 16 4l13 7-13 7z'/%3E%3Cpath fill='none' stroke='%23ffd387' stroke-width='2' d='m3 16 13 7 13-7M3 21l13 7 13-7'/%3E%3C/svg%3E">
+<script type="importmap">{"imports":{"three":"../vendor/three/build/three.module.js"}}</script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#242b24;background:#f5f4ed;font:15px/1.5 system-ui,sans-serif}
+main{width:min(94%,1440px);margin:2rem auto}
+header,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h1,h2{font:normal clamp(2rem,4vw,4rem)/1 Georgia;margin:.4em 0;letter-spacing:-.04em}
+h2{font-size:2rem;margin-top:1.3em}
+header h1,nav strong{margin-right:auto}
+button,select{font:inherit;background:transparent;color:inherit;border:1px solid #878c76;padding:8px 14px;cursor:pointer;border-radius:4px}
+button:hover,button[aria-pressed=true]{color:white;background:#345536}
+details{margin-top:2rem}summary{cursor:pointer;font:2rem Georgia;margin-bottom:1rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(188px,45%),1fr));gap:18px 12px}
+.grid button{padding:0 0 .45rem;border:0;text-align:left;overflow:hidden}
+.grid span{padding:0 .5rem}
+img{display:block;width:100%;aspect-ratio:1.4;background:#deded3;margin-bottom:.5rem}
+nav{margin:1rem 0}footer{justify-content:space-between;margin-top:.7rem;font-size:.88rem}
+#demos{gap:0 1.3rem;padding:.45rem 0;border-block:1px solid #242b2433;scroll-margin-top:10rem}
+#demos a{color:#345536;font-weight:550;padding:.42rem 0;text-decoration:none}
+#demos a:hover{text-decoration:underline;text-underline-offset:.25em}
+:focus-visible{outline:2px solid #47744b;outline-offset:3px}
+canvas{display:block;width:100%;height:min(64vh,720px);background:#d4d7cd;touch-action:none}
+output{font-variant-numeric:tabular-nums}
+[hidden]{display:none}
+</style></head>
+<body><main>
+<header><h1>Ground library</h1><button id="grid" hidden>All surfaces</button><button id="walk">Walk the strip →</button></header>
+<nav id="demos" aria-label="Demos">
+  <a href="./">Surface lab</a><a href="./paths.html">Paths</a><a href="./ways.html">Ways</a>
+  <a href="./moss.html?site=steps&amp;view=close">Moss</a><a href="./litter.html">Litter</a>
+  <a href="./paving.html">Paving</a><a href="./earth.html">Earth</a><a href="./ground-depth.html">Ground depth</a>
+  <a href="./flow/">Debris flow</a><a href="./reactive/">Field lab</a><a href="./launch.html?drive">Drive the ball</a>
+</nav>
+<section id="viewer" hidden>
+<nav><strong></strong><label>Camera <select id="height"><option>0.4</option><option selected>1.7</option><option>15</option></select> m</label>
+<label>Weather <select id="weather"><option>Original</option><option>Rain</option><option>Overgrown</option><option>Autumn</option><option>Thaw</option></select></label>
+<label>Quality <select id="quality"><option>high</option><option>medium</option><option>low</option></select></label></nav>
+<canvas tabindex="0" aria-label="Ground view"></canvas>
+<footer><span>Move with WASD or arrow keys. Drag to look around.</span><output></output></footer>
+</section>
+<section id="catalog"><h2>Landscapes</h2><div class="grid"></div><h2>Transitions and details</h2><div class="grid" id="studies"></div><h2>Surfaces</h2><div class="grid" id="surfaces"></div>
+<details><summary>Studies</summary><p>These examples are still being refined against field observations.</p><div class="grid" id="experiments"></div></details></section>
+</main><script type="module" src="library.js"></script></body></html>

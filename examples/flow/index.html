@@ -1,0 +1,91 @@
+<!doctype html><html lang="en"><meta charset="utf-8" /><title>Debris flow · GroundsJS</title>
+<!-- Added the demo link, mobile controls and inline GroundsJS icon. -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f1b24'/%3E%3Cpath fill='%23ffd387' d='M3 11 16 4l13 7-13 7z'/%3E%3Cpath fill='none' stroke='%23ffd387' stroke-width='2' d='m3 16 13 7 13-7M3 21l13 7 13-7'/%3E%3C/svg%3E">
+<style>
+  body {
+    margin: 0;
+    background: #25261f;
+    color: #faf7ed;
+    font: 14px system-ui;
+  }
+  aside {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    padding: 18px;
+    border-radius: 12px;
+    background: #1a1d19ed;
+    display: grid;
+    gap: 12px;
+  }
+  b {
+    font-size: 17px;
+  }
+  label {
+    display: flex;
+    justify-content: space-between;
+  }
+  input {
+    width: 105px;
+    accent-color: #dbb67a;
+  }
+  button,
+  select {
+    border: none;
+    background: #42443b;
+    padding: 7px;
+    color: inherit;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  a {
+    color: #dbb67a;
+  }
+  pre {
+    white-space: pre-wrap;
+    max-width: 290px;
+  }
+  canvas { display: block; touch-action: none }
+  :focus-visible { outline: 2px solid #feaf4b; outline-offset: 2px }
+  @media (max-width: 560px), (max-height: 480px) {
+    aside { top: 8px; left: 8px; right: 8px; grid-template-columns: 1fr 1fr;
+      align-items: center; padding: 10px; gap: 6px 10px; max-height: 44dvh; overflow: auto }
+    select, input { min-width: 0 }
+    input { width: 50% }
+    aside div, pre { grid-column: 1/-1 }
+    aside span { display: none }
+  }
+</style>
+<script type="importmap">
+  {
+    "imports": {
+      "three/addons/": "../../vendor/three/examples/jsm/",
+      "three": "../../vendor/three/build/three.module.js"
+    }
+  }
+</script>
+<canvas></canvas>
+<aside>
+  <a href="../library.html#demos">← Demos</a><b>Debris flow</b>
+  <select id="preset" aria-label="Scene">
+    <option value="gully">Gully</option>
+    <option value="path">Mudslide over a path</option>
+    <option value="clay">Lava-slow clay</option>
+    <option value="track">Flooded track</option>
+  </select>
+  <select id="quality" aria-label="Quality">
+    <option>low</option>
+    <option>medium</option>
+    <option>high</option>
+  </select>
+  <label>Amount<input id="amount" type="range" min="0" max="28" step=".1" /></label>
+  <label>Viscosity<input id="visc" type="range" min=".01" max="2" step=".01" /></label>
+  <div>
+    <button id="run">Stop</button> <button id="log">Throw log</button> <button id="cam">Eye level</button>
+  </div>
+  <span>Drag a trunk to divert the flow</span>
+  <a href="?bench">Benchmark</a>
+  <pre hidden></pre>
+</aside>
+<script type="module" src="./lab.js"></script>
