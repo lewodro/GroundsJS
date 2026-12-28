@@ -11,6 +11,7 @@
   "types": "./src/index.d.ts",
   "exports": {
     ".": { "types": "./src/index.d.ts", "default": "./src/index.js" },
+    "./nodes": { "types": "./src/nodes/index.d.ts", "default": "./src/nodes/index.js" },
     "./height": { "types": "./src/height.d.ts", "default": "./src/height.js" },
     "./paving": { "types": "./src/paving.d.ts", "default": "./src/paving.js" },
     "./paths": { "types": "./src/paths/index.d.ts", "default": "./src/paths/index.js" },
@@ -21,16 +22,21 @@
   "files": ["NOTICE", "LICENSE-MEDIA.md", "src", "textures", "docs/*.md", "docs/media/*.webp"],
   "scripts": {
     "dev": "node tools/serve.mjs",
+    "compare:nodes": "node tools/compare-nodes.mjs",
+    "perf:nodes": "node tools/compare-nodes.mjs --performance",
     "site": "node tools/site.mjs",
     "thumbnails": "node tools/thumbnails.mjs",
     "trailer": "node tools/trailer.mjs",
     "media": "node tools/media.mjs",
-    "test": "node --test \"test/**/*.test.mjs\""
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "typecheck": "tsc --strict --noEmit --target es2022 --module nodenext test/nodes/types.ts"
   },
   "peerDependencies": { "three": ">=0.185.1 <0.189" },
   "devDependencies": {
+    "@types/three": "0.187.0",
     "playwright": "1.62.1",
     "konstruktjs": "github:maxliebscher/KonstruktJS#26472975abd4a08d17d1468e455a10a6c403b502",
-    "three": "0.187.0"
+    "three": "0.187.0",
+    "typescript": "5.9.3"
   }
 }
