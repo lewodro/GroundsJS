@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Surface lab · GroundsJS</title>
+<!-- Updated GroundsJS demo navigation and controls. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f1b24'/%3E%3Cpath fill='%23ffd387' d='M3 11 16 4l13 7-13 7z'/%3E%3Cpath fill='none' stroke='%23ffd387' stroke-width='2' d='m3 16 13 7 13-7M3 21l13 7 13-7'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./controls.css">
+<link rel="stylesheet" href="./lab.css">
+<link rel="preload" as="image" crossorigin="anonymous" href="../textures/gravel.webp">
+<link rel="preload" as="image" crossorigin="anonymous" href="../textures/gravel-normal.webp">
+<link rel="preload" as="image" crossorigin="anonymous" href="../textures/lawn.webp">
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js","three/addons/":"../node_modules/three/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas tabindex="0" aria-label="Surface preview. Drag to orbit, scroll to zoom, or use the left and right arrows to change surface."></canvas>
+<form aria-label="Surface lab">
+  <div class="bar picker">
+    <button type="button" aria-label="Previous surface" title="Previous surface (←)" id="previous">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5 7.5 12l7 7"/></svg>
+    </button>
+    <div class="title">
+      <h1 aria-live="polite"></h1>
+      <output id="footing"></output>
+      <select aria-label="Surface" name="site"></select>
+    </div>
+    <button type="button" aria-label="Next surface" title="Next surface (→)" id="next">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 5 7 7-7 7"/></svg>
+    </button>
+  </div>
+  <div class="bar bottom settings">
+    <a class="back" href="./library.html#demos">Demos</a>
+    <div class="segment" role="group" aria-label="View">
+      <button type="button" data-view="Eye">Eye</button>
+      <button type="button" data-view="Detail">Detail</button>
+      <button type="button" data-view="Wide">Wide</button>
+    </div>
+    <select name="quality" aria-label="Quality"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
+    <div class="adjust">
+      <label>Wetness <input name="wet" type="range" min="0" max="1" step=".01" value="0"><span id="wetValue"></span></label>
+      <label>Wear <input name="wear" type="range" min="0" max="1" step=".01" value="0"><span id="wearValue"></span></label>
+    </div>
+  </div>
+</form>
+<script type="module" src="./lab.js"></script>
+</body>
+</html>

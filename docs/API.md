@@ -1,0 +1,253 @@
+# GroundsJS API
+
+<!-- Modified to include field ways. -->
+
+Units are metres, Y points up, coordinates are XZ.
+
+## createReactiveGround(options) and createDeformation(options)
+
+See [Reactive ground](REACTIVE.md) for the moving window, contacts, support queries and fixed time step. The renderer-free field and drawable surface share the same interface.
+
+## createGrounds(options)
+
+The height field. No renderer or DOM needed. See [ground impressions](IMPRESSIONS.md) for wheel profiles, walking lines, standing places, level water, filtered queries, the camp preset and offline export.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `paths` | `[]` | Point lists or `{ points, width = 3.7, strength = 1, gauge, wetness, sink = 0, bank = 0.7 }`. `sink` lays the way that many metres below its surroundings, `bank` is the width of the ragged slope beside it |
+| `areas` | `[]` | `{ points, lift = 0.15, soft = 0.5, ragged = 0.2, reach, uneven }`. Raises the ground inside a polygon, or lowers it with a negative `lift`. The edge is `soft` metres wide and wanders by `ragged` metres. With `reach` the step runs out that far inside, like a bank |
+| `uneven` | `0` | Height in metres of bumps and hollows from trodden use. An area can set its own |
+| `height` | `() => 0` | Terrain below the paths |
+| `seed` | `815` | Variation |
+| `wetness` | `0.6` | Moisture in the tracks |
+
+Returns `sample(x, z, out)` with `distance`, `route`, `side`, `along`, `lift`, `y`, `rut`, `ridge`, `shoulder`, `wet`, `mask` and `area`; `at(x, z)`; `normal(x, z, step)`; and `apply(geometry, { absolute, attribute })`, which displaces an existing geometry and can be repeated safely.
+
+## createGround(options)
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `textures` | required | Result of `loadTextures()` |
+| `grounds` | flat | Result of `createGrounds()` |
+| `size`, `centre` | `[10, 10]`, `[0, 0]` | Extent |
+| `cell` | `0.08` | Mesh spacing. Outlines are cut exactly along straight runs at any spacing |
+| `lawn`, `bed`, `hole` | none | Signed distance functions, negative inside. Beds appear only within a lawn |
+| `contacts` | `[]` | Footprints that darken the ground around them. See [Contacts](#contacts) |
+| `edge` | `{}` | `{ ragged, spill }` in metres. `ragged` (up to 0.2) moves the lawn outline in small waves, `spill` lets earth crumble from the cut into the gravel and hangs sod over the edge. Try 0.04 and 0.15 |
+| `patches` | `0` | Lean, dry ridges and lush hollows in the lawn, from 0 to 1. Colour and blade length follow together |
+| `cover` | none | Colour of a planting seen from afar. See [Planting](#planting) |
+| `looseness`, `damp` | `0.45`, `0` | Number or function from 0 to 1 |
+| `wetness` | `0.2` | Overall wetness, strongest in the ruts |
+| `tint` | white | Gravel colour multiplier |
+| `bedHeight`, `bedColours` | `0.12`, three colours | Mound height and simple flower rings from the rim inward, 0.45 m each. `null` leaves the bed bare for a plant library |
+| `holeDepth` | `0.6` | Depth of the cut walls. The floor is yours |
+| `sun` | | Direction towards the sun, for shadows between the stones |
+| `quality` | `'high'` | `'high'`, `'medium'` or `'low'` |
+
+The result has `group`, `mesh`, `uniforms`, `at(x, z)`, `update(camera, seconds)`, `setQuality(name)`, `setWetness(value)`, `setSun(direction)`, `setContacts(list)`, `setCover(cover)` and `dispose()`. `at` includes lawn and bed heights and returns `null` over a hole or outside the extent. `dispose` leaves the textures to you.
+
+## createSurfaces(options)
+
+One to four surfaces from the [collection](SURFACES.md), blended by masks.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `layers` | required | Names or `{ surface, mask, angle, scale, tint }`. Every layer after the first needs `mask(x, z)` from 0 to 1. `tint` is a colour or three linear factors, also above 1 |
+| `tracks` | `null` | `[{ points, width, gauge, strength }]`. Wheels leave fine streaks and two pressed lanes along the line, on loose surfaces such as rammed earth and sand. Colour and fine relief only: give the same points to `createGrounds` for real ruts |
+| `grounds`, `size`, `centre`, `cell` | as above | Height field, extent and mesh spacing |
+| `wetness`, `damp` | `0`, `0` | Overall wetness, plus a local number or function |
+| `wear` | `0.5` | Number or function from 0 to 1. Worn stone shines, wood greys, gravel packs down |
+| `dust` | `0` | Number or function from 0 to 1. Dust fills joints first and stays thinner in worn lanes |
+| `drops` | `0` | Single drops where `damp` fades out, from 0 to 1. Made for `splash()` |
+| `looseness`, `contacts`, `patches`, `cover`, `tint`, `sun`, `quality` | as above | `looseness` and `tint` act on gravel only, `patches` on lawn only |
+| `textures` | | Needed for gravel, cart track and lawn |
+
+The upper layer settles into joints and hollows of the lower one first. The result has `group`, `mesh`, `layers`, `at(x, z)`, `surfaceAt(x, z, out)`, `update`, `setQuality`, `setWetness`, `setWear`, `setSun`, `setContacts`, `setCover` and `dispose`. With a function for `wear`, `setWear(0.5)` keeps it as given and other values scale it.
+
+## createSurfaceMaterial(options)
+
+The same shading for meshes you already have, laid out by world position on XZ. Takes the options above without `grounds` and `cell`. `size` and `centre` are needed for masks, local fields, weather and baked finishes (centre defaults to the origin). `upOnly` leaves steep faces unchanged. Returns `material`, `setQuality`, `setWetness`, `setWear`, `setSun`, `setContacts`, `setCover` and `dispose`. The last two setters need `size`.
+
+## Weather and transitions
+
+The [library lab](../examples/library.html) shows every registered finish. Thumbnails and walkable examples use 12 × 12 m plots, directional shadows and the same procedural sky reflection. Thumbnails use medium quality and a coarser mesh. Build time includes the first camera update and excludes shader compilation and rendering. Select a thumbnail or use the walk strip. Move with WASD or arrows, drag to aim, then compare the same ground at 0.4, 1.7 and 15 m. The Weather menu rebuilds the scene at the current camera position.
+
+```js
+import { createSurfaces, transition, groundPresets } from 'groundsjs'
+
+const verge = transition((x, z) => 0.72 - Math.abs(x), {
+  width: 0.18, ragged: 0.14, spill: 0.09, erosion: 0.018, seed: 94
+})
+const site = createSurfaces({
+  size: [4, 6],
+  layers: ['aggregate', { surface: 'bed', mask: verge }],
+  weather: {
+    moisture: 0.74, shade: x => x < 0 ? 0.82 : 0.4, age: 0.9,
+    wear: x => Math.max(0, 1 - Math.abs(x) * 2), drainage: 0.3,
+    moss: 0.94, algae: 0.34, weeds: 0.78, litter: 0.7,
+    mud: 0.3, puddles: 0.85, wind: [1, -0.3]
+  },
+  outcrops: [
+    { kind: 'root', points: [[-1.6, 0], [-1, 0.24], [-0.5, 0.1]], radius: 0.09 },
+    { kind: 'stone', centre: [0.83, -0.4], radius: 0.16 }
+  ]
+})
+scene.add(site.group)
+// Each frame before rendering
+site.update(camera, elapsedSeconds)
+// On removal
+site.dispose()
+```
+
+All positions, radii, distances and grid spacings are in metres. Roots taper in point order. Add branches as smaller roots. Caps alter the mesh and footing. The underlying layer still supplies the step kind. Use a cell smaller than the radius. The default for raised baked finishes is 20 mm, or 10 mm with caps or raised deposits, increased for large areas to target about 54,000 grid cells. A single wild cobble layer with `weather.mud > 0.56` targets about 83,000 cells to resolve sediment around the crowns. An explicit cell takes precedence. Call `update` before rendering to select the distant mesh, thin small stones and moss tips, and switch between nearby grass clumps and distant single blades. Each update reserves the visible terrain mesh and apportions the remaining detail by distance, aiming for at most 495,000 triangles for a single ground including one directional shadow pass. A fine explicit grid can exceed that target by itself. Additional lights or grounds add their own submissions. Shadow maps and a shadow-casting light must be enabled in the host.
+
+Root and stone shading uses a local map over the combined outcrop bounds. For closely spaced features its target spacing is 1.5 mm, capped at 1280 samples per axis. Widely separated groups on one ground have coarser bark. Bark grooves change height and surface normals. On a single gravel layer, caps concentrate loose grit and litter around their feet. An explicit `weather.litterBed` overrides this litter distribution.
+
+### Deposits
+
+`weather` accepts the following controls. Strengths range from zero to one. Use `weather: {}` for the basic moisture field alone. Omit weather to preserve the original surfaces. Single-layer forest grounds, volcanic gravel and road slabs in `createSurfaces` supply default deposits when omitted.
+
+| Input | Meaning |
+| --- | --- |
+| `moisture`, `shade`, `slope`, `wear`, `age`, `drainage` | Numbers or functions of world X and Z. Defaults are 0.55, 0.3, estimated slope, the outer wear setting, 0.8 and 0.4. More drainage dries hollows. |
+| `edge`, `wind`, `seed` | Signed distance to shelter, downwind XZ vector and integer scatter seed. Defaults use the nearest transition or rectangle rim, positive X and zero. Initial contacts add shelter. |
+| `moss`, `algae`, `weeds`, `litter` | Film and cushions, dark green stains, joint shoots and a mixture of leaves, needles, twigs and bark. |
+| `litterBed` | Optional number or spatial function for pre-existing litter, from 0 to 1. Set `litter` above zero. The open floor default is zero except on forest surfaces. |
+| `litterMix` | Relative weights for needles, twigs, bark and leaves in that order. Default `[0.46, 0.14, 0.12, 0.28]`. Use `[1, 0, 0, 0]` for needles alone. |
+| `soil`, `sand`, `mud`, `puddles` | Relative washed sediment amounts and pooled surface film. |
+| `frost`, `ice`, `snow` | Crystalline whitening, thin ice and old snow patches. For example, use `weather: { moisture: 0.9, frost: 0.5, ice: 0.7, snow: 0.65 }`. |
+
+The fields are baked at construction. Rebuild to change deposition, wind or shelter. The existing wetness, wear and contact setters still update shading. They do not redistribute accumulated material. `surfaceAt().wet` estimates local moisture before fine grain, frost and snow. Puddles, thin ice and frost are shading effects. Moss, retained sediment and old snow also raise the mesh. Static snow adds up to 19 mm. It does not deform or bury existing lawn blades.
+
+`createSurfaceMaterial` accepts the weather fields and an optional `height(x,z)` for slope and depressions. Its optional `climate` map contains moisture, growth, retention and pool potential in channels 0 through 3. Its optional `deposit` map holds moss coverage, sediment coverage, litter retention and rise in metres. Call `map.sample(x,z,channel)` for bilinear interpolation or `map.get(x,z,channel)` for nearest sampling. The fine deposit map uses 8 mm samples up to 640 texels per axis. When mud exceeds 0.56 and wear is a function, the contact map uses 14 mm samples up to 1024 texels per axis to resolve tyre ribs. Only `createSurfaces` builds shoots, litter, cushions and outcrops. Instanced moss tips thin over the nearest metre beyond each tile. The coloured relief remains farther away.
+
+### Planting hook
+
+`transition(shape, options)` returns a layer mask. Negative signed distances indicate the overlay side. Options default to 0.18 m blend width, 0.16 m raggedness, 0.08 m spill, 0.014 m erosion and seed 74. Give `lip` in metres to raise the overlay bank, for example 0.035 for turf. The default is zero. `verge.distance(x,z)` includes the irregularities. `verge.cut(x,z)` returns the signed bank and erosion profile. `verge.sample(x,z,out)` writes distance, outward unit direction `nx,nz` (zero at a flat point) and overlay share `cover`. The external planting system can sample that edge, use `site.at(x,z)` to seat plants and supply distant colour with `setCover`.
+
+```js
+const edge = {}
+site.setCover({
+  near: 4, far: 12,
+  colour(x, z, rgba) {
+    verge.sample(x, z, edge)
+    rgba[0] = 0.07
+    rgba[1] = 0.14
+    rgba[2] = 0.035
+    rgba[3] = Math.max(0, 1 - Math.abs(edge.distance) / 0.22)
+  }
+})
+```
+
+### Presets
+
+Spread a recipe into the constructor, for example `createSurfaces({ ...groundPresets.autumnTrack, size: [4, 6] })`. The recipes use no external images. The garden verge uses the lawn blade renderer with a procedural base. The forest track leaves its central wheel channels free of blades. The keys include `campGround`, `abandonedSlabRoad`, `gardenPath` (ten years of growth), `rainyCobbles`, `autumnTrack`, `dryLake`, `lavaHeath`, `vineyardTrack` and the [field ways](SURFACES.md#field-ways). Spread the nested weather object separately when overriding individual amounts.
+
+## Contacts
+
+An entry is a signed distance, `{ shape, reach }` with the reach in metres (0.16 by default), or the result of `bakeContacts`. `setContacts(list)` replaces the whole list and is meant for buildings that load after the ground.
+
+`bakeContacts(renderer, objects, { size, centre, level, below, above, reach, texel })` looks at finished models from below and returns their softened footprint as `{ shade(x, z) }`. Everything between `level - below` and `level + above` counts as touching. Instanced and batched meshes work. It reads the picture back once, so call it when something has loaded, not in every frame.
+
+```js
+ground.setContacts([pavilionShape, bakeContacts(renderer, [statue, steps], { size: [16, 16] })])
+```
+
+## ploughMaterial(material, options)
+
+Plough land for large ground sheets, beyond the area that `createSurfaces` covers. It extends any `MeshStandardMaterial`, keeps the colour of the sheet between the ploughed strips and returns the same material. Calling it again on that material replaces its fields. Ridges and clods exist in colour and light only and fade with the distance before they could shimmer.
+
+```js
+const land = new MeshStandardMaterial({ color: 0x6f8136, roughness: 1 })
+ploughMaterial(land, { bearing: 0.3, width: 17, ploughed: i => i % 3 === 0 })
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `bearing` | `0` | Direction across the furrows in radians, from x towards z |
+| `width`, `centre` | `17`, `[0, 0]` | Width of a strip. Strip 0 begins at the centre |
+| `ploughed` | all | `(index) => boolean` for strips -128 to 127 |
+| `spacing`, `depth` | `0.32`, `0.09` | Distance and height of the ridges in metres |
+| `balk` | `0.5` | Unploughed edge of each strip in metres |
+| `near`, `far` | `0`, `260` | Distances from the centre between which the land is ploughed |
+| `mask` | none | `(x, z) => 0..1`, read once over the square of `far`: ends the fields at a wood, a road or a village |
+| `soil`, `amount` | dark loam, `1` | Linear colours of furrow and ridge, strength |
+
+## Splash
+
+`splash([[x, z, reach], ...], { wind, reach })` returns a function for `damp`. Wind shifts and stretches the wet patch away from the fountain, and its border is uneven. Dress the rim itself with `createSurfaceMaterial({ upOnly: false, damp, drops })`.
+
+## Planting
+
+A plant library that thins its plants with distance can hand the ground a cover, so that a bed never turns into bare soil:
+
+```js
+const cover = {
+  near: 6, far: 20,            // metres from the camera: plants start to thin, plants are gone
+  colour(x, z, out) {          // linear red, green, blue and share of covered ground, 0 to 1
+    out[0] = 0.10; out[1] = 0.16; out[2] = 0.05; out[3] = 0.9
+  }
+}
+ground.setCover(cover)         // null removes it
+```
+
+The ground blends to that colour with `smoothstep(near, far, distance)`. The plants should keep the remaining share. `colour` is read once on a 6 cm grid. The cover lies on gravel, lawn and soil alike, wherever the last value is above zero.
+
+## createPaving(options)
+
+Setts, slabs and kerbs laid stone by stone as real geometry. Use it where the stones are seen up close or from the side: worn streets, courts, bent kerbs with a lowered crossing, channels and repairs. The surfaces `cobbles` and `slabs` stay the cheaper choice for even areas. `groundsjs/paving` loads it alone.
+
+```js
+import { createPaving, createPavingMaterial } from 'groundsjs'
+
+const material = createPavingMaterial(), line = [[-10, 0], [0, 0], [10, 3]]
+const street = createPaving({ line, band: [0, 5], bond: 'along', height: (x, z) => grounds.at(x, z), material })
+const kerb = createPaving({ kind: 'kerb', line, band: [-0.3, 0], height: x => Math.abs(x) < 2 ? 0.03 : 0.12, material })
+scene.add(street.group, kerb.group)
+street.update(camera); kerb.update(camera) // before each frame
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `kind` | `'setts'` | `setts`, `smallSetts`, `slabs`, `kerb` or an object like the entries of `pavingKinds` |
+| `line` | required | Points `[x, z]`. Bends are rounded |
+| `band` | `[-1, 1]` | Covered offsets to the right of the line. Negative values lie on the left |
+| `height` | `() => 0` | Finished ground. A stone takes its slope from four points, then its own small tilt and height error |
+| `mask` | none | Keeps the stones whose centre returns `true`: buildings, covers, changes of surface |
+| `cut` | `false` | Trims stones to the edge of the mask instead of keeping them whole, shortened and if need be split along their length |
+| `look` | none | `(x, z, random)` returns `{ tone, tint, damp, wear, sink }` for a stone. `sink` in metres |
+| `material` | own | Share one from `createPavingMaterial({ roughness, bump })` |
+| `chunk`, `near` | `9`, `16` | Edge of a chunk. Within `near` metres stones have 56 triangles, beyond it 12 |
+| `seed`, `castShadow` | `1`, `false` | Variation and shadows |
+
+Fields of the kind such as `course`, `length`, `gap`, `palette` or `bond` (`'across'` or `'along'` the line) can be passed directly. `variation` sets how much single stones differ in brightness, `0.14` by default. Old worn paving is more even, about `0.05`. `fill` from `0` to `1` tells how far sand or mortar fills the joints, `0` by default: open joints are dark, filled ones hardly show. Bring the ground mesh closer to `height` to match, about 10 to 15 mm below it for filled joints. Returns `group`, `material`, `stones`, `count`, `update(camera)` and `dispose()`.
+
+Keep the ground mesh 20 to 30 mm below `height` and give it the colour of the joints. Without `cut`, stones at the edge of a mask keep their full size. Paving has no `surfaceAt`: use your ground height.
+
+## buildPath(kind, points, options, terrain)
+
+Roads, junctions, roundabouts, driveways, drains, plazas and garden paths, see [Paths](PATHS.md).
+
+## Registry
+
+`surfaceNames()`, `getSurface(name)` and `registerSurface(description)`.
+
+## Shapes
+
+`polygon(points)`, `corridor(points, width)`, `ellipse(x, z, a, b, turn)` and `union(...shapes)` return signed distances. `maskOf(shape, soft)` turns one into a layer mask.
+
+## Quality
+
+| Level | Gravel relief | Blades | Blades per m² | Stones |
+| --- | --- | --- | --- | --- |
+| `high` | 9 steps, self-shadow | 30 m | 2400 | yes |
+| `medium` | normal map | 18 m | 1500 | yes |
+| `low` | normal map | 9 m | 800 | no |
+
+Density applies up close and falls with distance while the remaining blades widen. Beyond 4 m a blade is one triangle of the same area instead of three. Blades take the slope of the ground into their shading.
+
+### Measuring the library on hardware
+
+Run `npm run dev` and open `/examples/library.html?bench=gardenPath&frames=300`. Use any exact key from `groundPresets` and a positive integer frame count (default 300). The gallery stays idle. One unmeasured warm-up draw builds the high quality 12 m plot's shaders and populates the grass fields. The camera travels six metres at a fixed 1.7 m above the reference plane. The drawing buffer is 1280 × 720.
+
+Keep the tab in the foreground. The page reports the renderer name exposed by the browser, mean frame interval including browser frame pacing, and the peak submitted triangle count. A browser may mask the adapter name. When available, WebGL timer queries measure the render including shadows. The page shows the mean GPU time and the number of valid samples. A fixed pool of up to 16 queries skips sampling if all are pending. Disjoint or timed-out results are discarded. The frame interval excludes the final query drain. Construction and first draw are outside both averages.

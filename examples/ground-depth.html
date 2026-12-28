@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GroundsJS • Ground depth</title>
+<!-- Updated GroundsJS demo navigation and controls. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f1b24'/%3E%3Cpath fill='%23ffd387' d='M3 11 16 4l13 7-13 7z'/%3E%3Cpath fill='none' stroke='%23ffd387' stroke-width='2' d='m3 16 13 7 13-7M3 21l13 7 13-7'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./controls.css">
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js"}}</script>
+<nav class="bar" aria-label="Ground depth">
+<a class="back" href="./library.html#demos">Demos</a>
+<button id="toggle" aria-pressed="true">Relief</button>
+<select id="ground" aria-label="Surface"><option>Slabs</option><option>Earth</option><option selected>Cobbles</option><option>Sand</option><option>Tilth</option></select>
+<select id="view" aria-label="View"><option>Eye · 1.7 m</option><option>Detail · 40 cm</option><option>Wide · 15 m</option></select>
+<select id="quality" aria-label="Quality"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
+<label>Rain <input type="range" min="0" max="1" step=".01" value="0"></label>
+<span class="hint">WASD to walk · Arrows to turn</span>
+<details><summary>Stats</summary>
+<output>Building…</output>
+<output id="completion"></output>
+</details>
+</nav>
+<script type="module" src="ground-depth.js"></script>
+</html>

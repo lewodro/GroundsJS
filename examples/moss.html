@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Updated GroundsJS demo navigation and controls. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f1b24'/%3E%3Cpath fill='%23ffd387' d='M3 11 16 4l13 7-13 7z'/%3E%3Cpath fill='none' stroke='%23ffd387' stroke-width='2' d='m3 16 13 7 13-7M3 21l13 7 13-7'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./controls.css">
+<title>GroundsJS · Moss</title>
+<link rel="modulepreload" href="../node_modules/three/build/three.module.js">
+<link rel="modulepreload" href="../node_modules/three/build/three.core.js">
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js"}}</script>
+<nav class="bar" aria-label="Moss">
+  <a class="back" href="./library.html#demos">Demos</a>
+  <select aria-label="Habitat" id="site"></select>
+  <select aria-label="View" id="view"></select>
+  <select aria-label="Quality" id="quality"></select>
+</nav>
+<link rel="modulepreload" href="../src/surfaces.js">
+<link rel="modulepreload" href="../src/surfaces/index.js">
+<link rel="modulepreload" href="../src/material.js">
+<script type="module">
+import * as T from 'three'
+import { stepEdges, nose, staircase, cheek } from './moss-steps.js'
+import { fringe, crowns } from './moss-fringe.js'
+import { scree, talus } from './moss-rock.js'
+import { horizon } from './moss-horizon.js'
+import { canopy } from './moss-canopy.js'
+import { grove } from './moss-grove.js'
+import { clinker, sedges, wool } from './moss-heath.js'
+import { ferns, windfall, brushwood } from './moss-understory.js'
+import { rootBank } from './moss-roots.js'
+import { hardscapeWeather, swale, pathJoint, seepageBed } from './moss-drainage.js'
+import { smooth, swellNoise } from '../src/surfaces/base.js'
+import { cell as fissures } from '../src/surfaces/bake.js'
+import { heathRidge } from '../src/moss.js'
+import { registerSurface } from '../src/surfaces/index.js'
+import { corner, courseX, courseZ, panelGap, washedPanels, gardenBed, walk, verge } from './moss-garden.js'
+import { schist } from './moss-schist.js'
+import { createGrounds } from '../src/height.js'
+import { createSurfaces } from '../src/surfaces.js'
+const habitats = {
+  steps: ['slabs','joints'],
+  rock: ['schist','carpet'], roots: ['forestFloor','carpet'], litter: ['forestFloor','carpet'],
+  carpet: ['forestFloor','carpet'], dry: ['oldConcrete','dry'], joints: ['wildCobbles','joints'],
+  river: ['pebbles','joints'], path: ['aggregate','carpet'], lava: ['volcanic','lava'],
+  mint: ['oldConcrete','mint'], rust: ['oldConcrete','rust'], gold: ['oldConcrete','gold'],
+  round: ['polygonSlabs','round'], cups: ['oldConcrete','cups'], film: ['slabs','film']
+}
+const cameras = { close: [.4,.38,-.16], eye: [1.7,2.55,-1.97], far: [9,12,0] }
+const params = new URLSearchParams(location.search)
+function select(id, entries) {
+  const menu = document.getElementById(id)
+  const views={close:'Detail',eye:'Eye',far:'Wide'}
+  for(const key of Object.keys(entries)) menu.add(new Option(views[key]??key[0].toUpperCase()+key.slice(1),key))
+  if(Object.hasOwn(entries,params.get(id))) menu.value=params.get(id)
+  menu.onchange=()=>{params.set(id,menu.value); location.search=params}
+  return menu.value
+}
+const site=select('site',habitats)
+const [surface,growth]=habitats[site]
+if(site==='rock') registerSurface(schist)
+const angle=select('view',cameras)
+const [y,z,target]=cameras[angle]
+const renderer=new T.WebGLRenderer({antialias:params.get('quality')!=='low'})
+document.body.append(renderer.domElement)
+const scene=new T.Scene(), camera=new T.PerspectiveCamera(angle==='eye'?51:angle==='far'?38:54,1.6,.01,90)
+scene.background=new T.Color(0xd0dae0)
+scene.fog=new T.FogExp2(0xd0dae0,.026)
+const sun=new T.DirectionalLight(0xffe6c1,3)
+sun.position.set(-4,1.6,site==='rock'?2:-2)
+if(site==='rock'){
+  sun.color.setHex(0xfff0d7)
+  sun.position.set(-4,2.1,1.3)
+  sun.intensity=4.65
+}
+if(site==='steps') sun.position.set(-3.4,1.8,2.1)
+if(site==='path'){
+  sun.position.set(-3.7,2.1,-2.8)
+  sun.intensity=4.8
+}
+if(site==='film') sun.position.set(-3.2,1.78,-3.1)
+// Focus the low sun shadow map on the camera study.
+const span = angle === 'close' ? 1.65 : angle === 'eye' ? 7 : 20
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = T.PCFShadowMap
+sun.position.setLength(span * 2.5)
+sun.castShadow = true
+sun.shadow.mapSize.setScalar(params.get('quality')==='low'?1024:2048)
+Object.assign(sun.shadow.camera,{left:-span,right:span,top:span,bottom:-span,near:.1,far:span*5})
+sun.shadow.camera.updateProjectionMatrix()
+sun.shadow.normalBias = span * .00072
+sun.shadow.bias = -.00007
+scene.add(sun,new T.HemisphereLight(0xe4efff,0x927057,1.55))
+// The close banks screen the far edge. Avoid constructing unused
+// detail behind the standing camera in these fixed studies.
+const enclosed=surface==='forestFloor'||['dry','rock','path','lava'].includes(site)
+const size=angle==='close'?3:angle==='eye'?(enclosed?11:14):40
+const weather={growth,moss:site==='round'?.91:site==='path'?.87:['mint','rust','gold','round','film'].includes(growth)?0:1,
+  moisture:growth==='dry'?.25:.75, shade:(x,z)=>.55+.32*Math.cos(.67*x+.57*Math.sin(z*.6)), age:1, algae:growth==='film'?1:.1,
+  wear:growth==='lava'?0:(x,z)=>.9*Math.exp(-3*(x-1.6-.3*Math.sin(z))**2)}
+const edges = [-.12,-.51,-.93,-1.32]
+const woods = surface==='forestFloor'
+const seed = site==='roots'?371:site==='litter'?372:373
+function bank(x,z) {
+  const bed = swellNoise(.63*x-.28*z,.81*z,seed)
+  const fold = swellNoise(2*x+bed,1.8*z+x,seed+20)
+  return .73*bed+.27*fold
+}
+if(woods){
+  weather.seed=seed*113
+  weather.shade=canopy(scene,sun,seed)
+  weather.wear=(x,z)=>.56*Math.exp(-5*(x+.72*Math.sin(z+seed)-.9)**2)*bank(x,z)
+  weather.moisture=(x,z)=>.95-.52*bank(x,z)
+}
+function curbCourse(x,z){
+  return (z+.32+.099*x+.043*Math.sin(2.1*z)+.006*Math.sin(39*x+16*z))/.784
+}
+function curbAxis(x,z) {
+  const centre=.13*z+.021*Math.sin(z*1.6)+.009*swellNoise(x*18,z*24,173)
+  const course=curbCourse(x,z)
+  const slip=.034*Math.sin(42*Math.floor(course)+.76)
+  return x-centre-slip-.093*Math.sin(z*1.27+.54)
+}
+function curb(x,z) {
+  return Math.abs(curbAxis(x,z))-.174
+}
+// A fractured shelf continues beyond the foreground specimen. Reuse
+// the signed distance for shade, the scree boundary and elevation.
+function ledge(x,z) {
+  const lip=z+.26*x-.15+.19*(bank(3*x,2*z)-.5)
+  const side=Math.abs(x-.3*z)+.42*(bank(x,2*z)-.5)
+  const slab=Math.max(lip,-lip-.97,side-.91,.78*side-.63*lip-.92)
+  const belt=swellNoise(.32*x+.14*z,.59*z-.27*x,819)
+  const joint=swellNoise(1.43*x+.26*z,1.52*z,820)
+  const bankEdge=1.36*(.59-.79*belt-.21*joint)
+  return Math.min(slab,Math.max(bankEdge,1.04-Math.hypot(x,.91*z)))
+}
+function splitRock(x,z) {
+  const face=ledge(x,z)
+  const fault=swellNoise(6*x-z,4*z,871)
+  const cut=x-.29*z+.018*bank(4*x,3*z)
+  const seam=cut+.24
+  const joint=Math.abs(seam)
+  const flank=Math.abs(.64*x+z+.36)
+  const plane=.063*Math.tanh(.55*x-.95*z)+.079*Math.tanh(52*seam)-.043*Math.tanh(61*(cut-.44))
+  const fracture=.12*Math.exp(-32*joint)+.056*Math.exp(-47*flank)
+  const cap=.5-.5*Math.tanh(78*(face+.019+.029*(fault-.5)))
+  // The outer seam crops out in short displaced ledges along
+  // the strike. A harder lower bed separates it from the apron.
+  const block=Math.floor(2.7*x-.94*z+.13*fault)
+  const offset=.053*Math.sin(74*block+.3)
+  const bench=.5-.5*Math.tanh(92*(face-.068-offset-.054*fault))
+  const toe=.5-.5*Math.tanh(85*(face-.016-.036*fault))
+  const cleft=Math.abs(2.7*x-.94*z+.13*fault-block-.5)
+  const notch=.046*smooth(.414,.5,cleft)*(1-cap)
+  // Dipping layers crop out in the apron as well as the main ledge.
+  // Stagger the breaks on either side of each cross fault.
+  const strike=.78*z+.46*x+.12*bank(x,z)
+  const across=x-.51*z+.078*fault
+  const slip=.09*Math.tanh(23*Math.sin(across*3.1))
+  const fold=strike+slip
+  const bedding=.116*Math.tanh(8*Math.sin(fold*4.2))+.067*Math.sin(fold*4.2+1.6)
+  const fissure=.081*Math.exp(-14*Math.abs(Math.sin(5.2*across+fold)))
+  const apron=smooth(.03,.54,face)*(.31+.69*bank(2*x,z))
+  // Cut the exposed beds with short joint sets. Offset and tilt each
+  // block inside its own chamfered perimeter.
+  const a=1.36*across+.24*fold
+  const b=2.61*fold-.21*across+.18*Math.floor(a)
+  const u=a-Math.floor(a)-.5, v=b-Math.floor(b)-.5
+  const scale=swellNoise(Math.floor(a),Math.floor(b),913)
+  const margin=Math.min(.5-Math.abs(u),.5-Math.abs(v),.77-Math.abs(u+.71*v))
+  const plate=smooth(0,.084,margin)*(.055+.115*scale+.057*u-.035*v)
+  return apron*(bedding-fissure+plate)+.11*(bank(x,z)-.5)+bench*(.053+.023*fault)+toe*(.065-notch)+cap*(.166+plane-fracture)
+}
+// Differential weathering along bedding and a second set of joints.
+// Keep each step continuous so the same profile supports foot contact.
+function bedrock(u,v){
+  const fold=swellNoise(.65*u,.57*v,738)
+  const weathering=swellNoise(5*u,7*v,741)
+  const strike=v+.13*swellNoise(2*u,4*v,623)+.19*(fold-.5)
+  const joint=u-.47*v+.068*(weathering-.5)
+  const breakage=smooth(.19,.71,swellNoise(1.7*u,.87*v,743))
+  const crack=Math.exp(-53*Math.abs(strike))
+  const fault=.071*Math.tanh(49*strike)-.037*crack
+  const wedge=.063*Math.tanh(47*joint)-.022*Math.exp(-52*Math.abs(joint))
+  const slab=.14*(fold-.5)+.043*(swellNoise(.81*u,1.8*v,739)-.5)
+  return slab+fault+breakage*wedge+.019*(weathering-.5)
+}
+// Cool lava fractures along the flow. Two oblique cuts clip the
+// Voronoi shoulders, leaving narrow open joints below the blanket.
+// Tension cracks run across the flow and widen in the scoured lee.
+function rift(x,z){
+  const bend=swellNoise(1.13*x,1.37*z,990)
+  const chip=swellNoise(6.7*x,7.3*z,991)
+  const axis=x+.46*z+.71*bend+.14*chip
+  // Oblique cross joints terminate inside the older longitudinal
+  // cracks. One lip slips sideways instead of forming a second rut.
+  const cross=z-.48*x-.21+.62*(bend-.5)+.23*(chip-.5)
+  const offset=.18*Math.tanh(13*cross)
+  const left=Math.abs(axis+1.07+.35*bend+offset+.28*z)
+  const right=Math.abs(axis-.96)
+  const fork=Math.max(Math.abs(cross)*1.37,axis-.97,-axis-.76)
+  const gap=Math.min(left,right,fork)
+  const bridge=smooth(.49,.74,swellNoise(.84*x,.96*z,995))
+  return gap-.129*bend-.048*chip+.19*bridge*smooth(.0,.28,Math.abs(cross))
+}
+function basalt(x,z){
+  const fault=swellNoise(1.7*x-.82*z,1.52*z,873)
+  // Compress the ends of the flow tongues and leave longer plates
+  // where lava spread across the shallow shelf.
+  const flow=swellNoise(.41*x-.17*z,.52*z+.1*x,881)
+  const slab=fissures(.74*x+.29*z+.14*fault+.66*flow,1.03*z-.38*x+.13*fault-.56*flow,.84,.96)
+  const shoulder=Math.min(slab.edge,.53-Math.abs(.54*slab.u+.67*slab.v))
+  const top=smooth(.008,.127+.062*slab.h[3],shoulder)
+  const rise=.113+.237*slab.h[1]+.102*slab.u-.065*slab.v
+  // Old mats bridge neighbouring blocks. Preserve the deeper clefts
+  // on the scoured side and curl the fabric across the other gaps.
+  const wind=swellNoise(.69*x+.23*z,.81*z-.33*x,875)
+  const fold=swellNoise(4.3*x+.94*fault,3.8*z,876)
+  const fill=smooth(.19,.62,.56*wind+.34*fault+.1*fold)
+  const blanket=.199+.048*(fold-.5)+.058*(fault-.5)
+  const exposed=top*rise
+  const saddle=smooth(.24,.73,.68*flow+.32*wind)
+  const bridge=fill+(1-fill)*saddle*.76
+  return -.135*(1-smooth(-.04,.115,rift(x,z)))+exposed+bridge*(blanket-(.46+.47*saddle)*exposed)
+}
+// Peat catches along fractured ledges below the cup colonies.
+function peatPocket(x,z){
+  const fold=swellNoise(1.7*x-.82*z,2.4*z+.46*x,395)
+  const seam=.38*x+z+.25*(fold-.5)+.19
+  return Math.exp(-7*Math.abs(seam))+.64*smooth(.37,.73,fold)
+}
+// Broken shelves dip away from the colony. Preserve the central
+// specimen and expose a second, offset bed behind its eroded rim.
+function outcrop(x,z,strike){
+  const u=x+.34*strike*z, v=z-.34*strike*x
+  const joint=swellNoise(1.46*u,.73*v,1842)
+  const ledge=.76*swellNoise(.49*u,.62*v,1841)+.24*joint
+  const field=smooth(.59,1.66,Math.hypot(x,z))
+  const cut=v+.45*u+.34*joint
+  const bench=ledge+.081*Math.tanh(14*Math.sin(cut*3.2))
+  const floor=.195*smooth(.25,.42,bench)
+  const slab=(.11+.26*joint)*smooth(.46,.59,bench)
+  const slip=.042*Math.tanh(12*Math.sin(u*2.86+.44*v))
+  return field*(floor+slab+slip-.18)
+}
+function height(x,z) {
+  if(site==='dry'){
+    const course=curbCourse(x,z)
+    const gap=Math.abs(course-Math.round(course))
+    const axis=curbAxis(x,z), edge=Math.abs(axis)-.174
+    const soil=Math.max(0,Math.min(1,21*edge))
+    const broad=bank(x,z), shoulderGrain=axis<0 || z< -2.9 ? bank(2*x,z) : 0
+    const bankHeight=.092*shoulderGrain+.043*swellNoise(9*x+z,7*z,745)
+    const mound=smooth(.19,1.67,-axis)*(.29*broad+.13*shoulderGrain)
+    const shoulder=axis<0 ? bankHeight*soil+mound : 0
+    const tilt=.023*Math.sin(21*Math.floor(course)+1.4)+.036*axis
+    const chip=.04*swellNoise(x*11,z*14,746)*Math.exp(-24*Math.abs(edge))
+    const slab=.113+tilt-chip-.049*Math.exp(-42*gap)
+    // Broken fill crosses the end of the pavement.
+    const verge=smooth(4.3,6.98,-z+1.31*broad)
+    return verge*(.24*broad+.13*shoulderGrain)+shoulder+slab*.5*(1-Math.tanh(81*edge))+.012*broad
+  }
+  if(site==='round') return bedrock(.78*x-z,x+.78*z)+outcrop(x,z,-1)
+  if(site==='cups'){
+    const slip=.38*x+z+.25*(bank(x,z)-.5)
+    const fault=.5+.5*Math.tanh(19*(slip+.19))
+    return outcrop(x,z,-.5)+bedrock(.81*x-.5*z,.5*x+.81*z)+.115*peatPocket(x,z)+.055*fault+.021*swellNoise(8*x,8*z,394)
+  }
+  if(site==='mint'||site==='rust'||site==='gold'){
+    const strike=site==='mint'?.34:site==='gold'?-.69:.91
+    const u=x+strike*z, v=z-strike*x
+    return bedrock(u,v)+outcrop(x,z,strike)
+  }
+  if(site==='rock') return splitRock(x,z)
+  if(woods){
+    const hill=site==='roots'?.46:site==='litter'?.23:.32
+    // Bound the hillside at the scale of a bank. Let long ridges run
+    // diagonally across the plot without amplifying distant noise.
+    const ramp=Math.tanh(Math.max(0,-z-.4)/5.8)
+    const ridge=swellNoise(.15*x+.07*z,.11*z-.035*x,seed+65)
+    const hollow=swellNoise(.47*x,.29*z,seed+66)
+    return hill*(bank(x,z)-.48)+ramp*(.58+1.09*ridge+.24*hollow)
+  }
+  if(site==='river') return .025*bank(x,z)-.051*swale(x,z)-.028*(1-smooth(.002,.032,panelGap(x,z)))
+  if(site==='path'){
+    // A settled slab leans towards its lowest corner. Ease the step
+    // through the joint to keep the walking surface continuous.
+    const garden=gardenBed(x,z)+.024*z
+    if(verge(x,z)>.46) return garden
+    const px=courseX(x,z),pz=courseZ(x,z)
+    const u=2*px, v=2*pz, i=Math.floor(u), j=Math.floor(v)
+    const sag=swellNoise(i*.93,j*1.17,931)-.5
+    const tilt=(u-i-.5)*(swellNoise(i,j,932)-.5)+(v-j-.5)*(swellNoise(i,j,933)-.5)
+    const seam=pathJoint(px,pz)
+    const wash=swellNoise(3*x+z,4*z-x,934)
+    const panel=corner(px,pz)-.034*swale(x,z)+(.081*sag+.048*tilt-.04*smooth(.42,.88,wash))*smooth(0,.046,seam)
+      -.026*Math.exp(-57*seam)*smooth(.21,.72,wash)
+    return garden+panel*(1-smooth(.04,.46,verge(x,z)))
+  }
+  if(site==='film') return seepageBed(x,z)
+  if(site==='joints') return .024*z-.034*swale(x,z)
+  if(site==='lava') return .65*(heathRidge(x,z)-.48)+basalt(x,z)-.12
+  if(site!=='steps') return 0
+  return staircase(x,z,edges)
+}
+hardscapeWeather(weather,site)
+if(site==='film') weather.shade=canopy(scene,sun,784)
+if(site==='cups'){
+  weather.shade=.88
+  weather.age=(x,z)=>.34+.66*smooth(.03,.38,peatPocket(x,z))
+  weather.moisture=(x,z)=>.49+.49*smooth(.07,.48,peatPocket(x,z))
+}
+if(site==='lava'){
+  weather.slope=.13
+  weather.age=(x,z)=>smooth(-.033,.071,rift(x,z))*(.17+.83*smooth(.0,.117,basalt(x,z)+.086*(bank(3*x,4*z)-.37)))
+}
+if(site==='path'){
+  const shelter=canopy(scene,sun,491,true)
+  const pavementMoisture=weather.moisture, pavingWear=weather.wear
+  const seam=(x,z)=>pathJoint(courseX(x,z),courseZ(x,z))
+  const wick=(x,z)=>Math.exp(-24*seam(x,z))
+  weather.moisture=(x,z)=>verge(x,z)>.2 ? .89 : Math.min(1,pavementMoisture(x,z)+.47*wick(x,z))
+  weather.drainage=(x,z)=>verge(x,z)>.2 ? .21 : .67-.41*wick(x,z)
+  weather.slope=(x,z)=>verge(x,z)>.13 ? .14 : .06
+  weather.age=(x,z)=>verge(x,z)>0 ? 1 : .68+.32*wick(x,z)
+  weather.wear=(x,z)=>verge(x,z)>.5 ? 0 : pavingWear(x,z)
+  weather.edge=(x,z)=>verge(x,z)>0 ? .08 : Math.min(-verge(x,z),seam(x,z))
+  weather.shade=(x,z)=>.27+.38*smooth(.44,1.77,Math.abs(x))+.34*shelter(x,z)
+  weather.litterBed=(x,z)=>smooth(-.38,.26,verge(x,z))*(.21+.65*bank(x,z))
+}
+const grounds=createGrounds({height})
+if(site==='steps'){
+  weather.edge=(x,z)=>{
+    const side=cheek(x,z)
+    let distance=Math.abs(side+.059)+Math.max(0,z-.21,-z-1.92)
+    const end=Math.abs(z-(x<0 ? .248 : .324))
+    const foot=Math.max(0,-side,side-.28)
+    distance=Math.min(distance,Math.hypot(end,foot))
+    if(side>0) return Math.min(distance,Math.abs(side-.325)+Math.max(0,z-.3,-z-1.91))
+    for(const edge of edges) {
+      const heel=z-nose(x,edge)-.065+.029*Math.sin(16*x+edge*8)
+      const reach=.65+.85*swellNoise(4*x,edge*8,451)
+      distance=Math.min(distance,Math.abs(heel)*(heel<0 ? 1.31 : .78)/reach)
+    }
+    return distance
+  }
+  // Flush exposed coping in patches. Return water to the first
+  // tread below a surviving seam without painting the whole lip.
+  weather.age=(x,z)=>{
+    const rim=smooth(-.23,-.053,cheek(x,z))
+    const crack=swellNoise(3*x+z,4*z,612)
+    const drip=swellNoise(12*x,16*z+crack,613)
+    return 1-rim*(1-smooth(.34,.68,crack*.72+drip*.28))
+  }
+  weather.litter=.51
+  weather.litterBed=(x,z)=>Math.exp(-14*weather.edge(x,z))*swellNoise(x*3,z*3,821)
+  weather.shade=(x,z)=>.52+.44*swellNoise(1.7*x,z*2,311)
+  weather.moisture=(x,z)=>.27+(.29+.48*swellNoise(2*x,z,312))*Math.exp(-7*weather.edge(x,z))
+  weather.wear=(x,z)=>.94*Math.exp(-6*(x+.12-.1*Math.sin(z*3))**2)
+}
+if(site==='river'){
+  // Depressed swales retain a deep mat over gravel, with a second
+  // exposed strip where feet pass after rain.
+  weather.moss=.68
+  weather.age=(x,z)=>smooth(.008,.035,panelGap(x,z))
+  weather.edge=(x,z)=>Math.min(panelGap(x,z),Math.max(0,.78-swale(x,z))*1.28+.063*bank(3*x,4*z))
+  weather.shade=(x,z)=>.32+.67*bank(x,z)
+  weather.moisture=(x,z)=>.23+.82*swale(x,z)
+  weather.wear=(x,z)=>{
+    const lane=.89*Math.exp(-6*(x-.85-.37*Math.sin(z*1.3))**2)
+    const crossing=x+.53*z-.21*Math.sin(3*z)+.27*(bank(5*x,6*z)-.5)
+    return Math.max(lane,.96*Math.exp(-10*crossing*crossing)*(.71+.33*bank(4*x,3*z)))
+  }
+}
+if(site==='river' || site==='joints'){
+  // Overhanging banks cast an irregular shadow across the flow.
+  // Worn crossings remain open through the weather wear field.
+  const exposure=weather.shade, previousEdge=weather.edge
+  weather.shade=(x,z)=>{
+    const bankEdge=swellNoise(1.7*x+.48*z,1.3*z,695)
+    return Math.max(exposure(x,z),smooth(.39,.73,bankEdge))
+  }
+  weather.edge=(x,z)=>{
+    const drift=swellNoise(3*x+z,2*z-x,698)
+    const channel=swellNoise(.84*x+.71*drift,1.25*z-.51*x,699)
+    const reach=.043+.51*smooth(.17,.61,.72*channel+.28*drift)
+    return previousEdge ? Math.min(reach,previousEdge(x,z)) : reach
+  }
+}
+if(site==='dry'){
+  weather.edge=(x,z)=>{
+    const course=curbCourse(x,z)
+    const edge=curb(x,z)
+    return Math.min(Math.abs(edge),.83*Math.abs(course-Math.round(course))+Math.max(0,edge))
+  }
+  weather.age=(x,z)=>{
+    const course=curbCourse(x,z)
+    const gap=Math.abs(course-Math.round(course))
+    const old=swellNoise(3*x+.7*z,z*2.3,747)
+    const scars=swellNoise(13*x+old,11*z,748)
+    return Math.max(.83*Math.exp(-17*gap),smooth(.31,.67,.67*old+.33*scars))
+  }
+  weather.wear=(x,z)=>{
+    // Scuffed corners shed dry tips. Runnels carry fragments into the verge.
+    const axis=curbAxis(x,z)
+    const run=swellNoise(x*3,4*z-.9*x,749)
+    const reach=axis<0 ? .07+.32*run : .08*run
+    const scrape=.83*smooth(.54,.84,swellNoise(8*x,5*z+x,751))
+    return Math.max(scrape,.94/(1+Math.exp(-31*(curb(x,z)-reach))))
+  }
+  weather.litter=.31
+  weather.litterBed=(x,z)=>{
+    const axis=curbAxis(x,z)
+    const trapped=Math.exp(-22*Math.abs(Math.abs(axis)-.265))
+    return axis<0 ? Math.max(trapped,smooth(.24,.47,-axis)*bank(2*x,z)**2) : .12*trapped
+  }
+  weather.moisture=(x,z)=>.39+.22*bank(x,z)+.13*Math.tanh(-13*curbAxis(x,z))
+  weather.shade=canopy(scene,sun,891)
+}
+let outcrops
+if(site==='rock'){
+  weather.age=(x,z)=>{
+    const rim=ledge(x,z)+.047+.12*(swellNoise(6*x,5*z,645)-.5)
+    const island=smooth(.23,.56,.64*bank(4*x,3*z)+.36*swellNoise(11*x,8*z,646))
+    // Retain the protected foreground lip, but scour successive
+    // shelves along oblique fractures beyond the specimen.
+    const band=swellNoise(.84*x-.37*z,.69*z+.17*x,648)
+    const run=swellNoise(2.4*x-z,.87*z+.26*band,649)
+    const shelter=smooth(.32,.68,.58*band+.31*run+.11*island)
+    const outer=smooth(.83,1.52,Math.hypot(x,z))
+    const established=1-outer*(1-shelter)
+    // Wind tears the older mat along branching channels. Let young
+    // cushions recolonise the rim beyond the mature cap.
+    const rolls=swellNoise(6.7*x+1.42*run,8*z+.79*band,652)
+    const fork=swellNoise(15*x-4*z,12*z+2*x,653)
+    const edge=rim+.073*(fork-.5)
+    const split=smooth(.19,.46,.74*rolls+.26*fork)
+    const pad=(.12+1.14*island)*(.17+.86*split)/(1+Math.exp(31*edge))
+    const fringe=.41*smooth(.46,.79,fork)*Math.exp(-14*Math.abs(edge))
+    return .09*bank(x,z)+(pad+fringe)*established
+  }
+  weather.slope=(x,z)=>.08+.12*bank(x,z)
+  weather.shade=.86
+  weather.wear=.03
+}
+if(surface==='forestFloor') Object.assign(weather,{litter:.32,litterBed:.24,weeds:.02,moss:.81})
+if(site==='roots') outcrops=rootBank(weather)
+if(site==='litter') Object.assign(weather,{litter:.61,litterMix:[.43,.2,.11,.26],litterBed:(x,z)=>.12+.54*bank(3*x,z)**2})
+if(site==="carpet") Object.assign(weather,{moss:1,litter:.38,weeds:0})
+const start=performance.now()
+const quality = select("quality", {high:2,medium:1,low:0})
+const layers=[site==='path' ? {surface:walk()} : site==='river' ? {surface:washedPanels()} : surface]
+if(site==='dry') layers.push({surface:'forestFloor',mask:(x,z)=>Math.max(smooth(5.2,6.94,-z+3*bank(2*x,z)-1.21-.48*x),smooth(.17,.19,-curbAxis(x,z)))})
+const spacing = {dry:.046, steps:.035, lava:.043, rock:.049, path:.04}
+// Leave room for shoots and litter after counting the terrain's shadow pass.
+const requested = woods ? .043 : spacing[site]
+const eyeCell = angle==='eye' && quality==='high' && requested ? Math.max(requested,size/304) : undefined
+// In the fixed overview the fine cracks live in the fragment shader.
+const overview = angle==='far' && ['mint','gold','rust'].includes(site)
+const cell = overview ? size/256 : eyeCell
+const ground=createSurfaces({cell,quality,grounds,outcrops,layers,size:[size,size],weather,sun:sun.position})
+console.log('build',performance.now()-start)
+scene.add(ground.group)
+if(site==='lava') clinker(ground,size,quality,rift)
+if(site==='lava' && size<20 && quality==='high') wool(ground,size)
+if(site==='lava') sedges(ground,size,quality,rift)
+if(site==='rock'){
+  scree(ground,size)
+  talus(ground,size,quality,ledge)
+}
+if(site==='dry'){
+  talus(ground,size,quality,(x,z)=>-curbAxis(x,z)-.148)
+  if(size>3) ferns(scene,ground,quality,size,(x,z)=>-.32-curbAxis(x,z))
+  sedges(ground,size,quality,(x,z)=>-.174-curbAxis(x,z))
+  if(size<20) windfall(scene,ground,size,quality,curbAxis)
+}
+if(site==='rock' && angle!=='far' && quality!=='low'){
+  fringe(ground,size,.061)
+  crowns(ground,size,quality)
+}
+horizon(scene,ground,size,sun,woods,site==='dry' ? curbAxis : null,site,height)
+if(site==='path'||(woods&&size>3)) grove(scene,ground,size,quality,woods ? seed : 0)
+if(size>3&&['film','river','joints'].includes(site)) grove(scene,ground,size,quality,site.length*31,true)
+if(site==='path'&&size>3) ferns(scene,ground,quality,size)
+if(site==='path'&&size<20) windfall(scene,ground,size,quality)
+if(site==="litter"){
+  brushwood(ground,size,seed)
+  if(size<20) windfall(scene,ground,size,quality)
+}
+if(site==='steps') stepEdges(ground,size,edges)
+// Frame a stride and the next several metres at standing height.
+const lateral = site==='steps' ? (angle==='eye' ? .92 : angle==='close' ? .57 : 0) : 0
+camera.position.set(lateral,y+ground.at(lateral,z),z)
+camera.lookAt(angle==='close' ? lateral : 0,angle==='close'?ground.at(lateral,target):lateral*.26,target)
+if(site==='rock' && angle==='close'){
+  const lip=ground.at(0,.063)
+  camera.position.set(0,lip+.28,.349)
+  camera.lookAt(0,lip,.063)
+}
+function draw(){
+  camera.aspect=innerWidth/innerHeight
+  camera.updateProjectionMatrix()
+  renderer.setSize(innerWidth,innerHeight,false)
+  ground.update(camera)
+  renderer.render(scene,camera)
+}
+addEventListener('resize',draw)
+draw()
+</script>

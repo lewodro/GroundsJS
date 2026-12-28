@@ -1,0 +1,36 @@
+{
+  "name": "groundsjs",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Static and deformable Three.js grounds, from paving and lawns to deep snow, mud and sand.",
+  "type": "module",
+  "main": "./src/index.js",
+  "license": "Apache-2.0",
+  "author": "Max Liebscher (https://github.com/maxliebscher)",
+  "sideEffects": false,
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" },
+    "./height": { "types": "./src/height.d.ts", "default": "./src/height.js" },
+    "./paving": { "types": "./src/paving.d.ts", "default": "./src/paving.js" },
+    "./paths": { "types": "./src/paths/index.d.ts", "default": "./src/paths/index.js" },
+    "./textures/*": "./textures/*",
+    "./flow": { "types": "./src/flow/index.d.ts", "default": "./src/flow/index.js" },
+    "./reactive": { "types": "./src/reactive/index.d.ts", "default": "./src/reactive/index.js" }
+  },
+  "files": ["NOTICE", "LICENSE-MEDIA.md", "src", "textures", "docs/*.md", "docs/media/*.webp"],
+  "scripts": {
+    "dev": "node tools/serve.mjs",
+    "site": "node tools/site.mjs",
+    "thumbnails": "node tools/thumbnails.mjs",
+    "trailer": "node tools/trailer.mjs",
+    "media": "node tools/media.mjs",
+    "test": "node --test \"test/**/*.test.mjs\""
+  },
+  "peerDependencies": { "three": ">=0.185.1 <0.189" },
+  "devDependencies": {
+    "playwright": "1.62.1",
+    "konstruktjs": "github:maxliebscher/KonstruktJS#26472975abd4a08d17d1468e455a10a6c403b502",
+    "three": "0.187.0"
+  }
+}

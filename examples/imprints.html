@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ground impressions</title>
+<!-- Added the inline GroundsJS icon. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f1b24'/%3E%3Cpath fill='%23ffd387' d='M3 11 16 4l13 7-13 7z'/%3E%3Cpath fill='none' stroke='%23ffd387' stroke-width='2' d='m3 16 13 7 13-7M3 21l13 7 13-7'/%3E%3C/svg%3E">
+<style>
+  body { max-width:1100px; margin:4vh auto; padding:0 16px; background:#171b1c; color:#ebe8dd; font:16px system-ui }
+  header, form { display:flex; flex-wrap:wrap; align-items:center; gap:16px }
+  header { justify-content:space-between }
+  h1 { font-size:1.55rem; font-weight:550 }
+  label { display:grid; gap:4px; font-size:.8rem; color:#c0cbc3 }
+  select { font:inherit; font-size:1rem; color:inherit; background:#252e2d; border:1px solid #62736b; border-radius:5px; padding:7px }
+  canvas { width:100%; display:block; margin:1.4rem 0 .6rem }
+  output { color:#b9c9b9; font-variant-numeric:tabular-nums }
+</style>
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js"}}</script>
+<header>
+<h1>Ground impressions</h1>
+<form>
+<label>Surface<select id="kind"><option>Crossings</option><option>Footprints</option><option>Basins</option><option>Camp</option></select></label>
+<label>Round<select id="round"></select></label>
+<label>Height<select id="height"><option value="1.7">1.7 m</option><option value="8">8 m</option><option value="25">25 m</option></select></label>
+</form>
+</header>
+<canvas></canvas>
+<output>Building ground…</output>
+<script type="module" src="./imprints.js"></script>
+</html>

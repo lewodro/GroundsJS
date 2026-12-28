@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paths · GroundsJS</title>
+<!-- Updated GroundsJS demo navigation and controls. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f1b24'/%3E%3Cpath fill='%23ffd387' d='M3 11 16 4l13 7-13 7z'/%3E%3Cpath fill='none' stroke='%23ffd387' stroke-width='2' d='m3 16 13 7 13-7M3 21l13 7 13-7'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./controls.css">
+<style>
+@media (max-width: 640px) {
+  #stops { order: 1; width: 100%; gap: 1px; flex-wrap: wrap }
+  #stops button { flex: 1 1 auto; padding-inline: 5px }
+}
+</style>
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js","three/addons/":"../node_modules/three/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas tabindex="0" aria-label="Roads and paths. Drag to orbit and scroll to zoom."></canvas>
+<nav class="bar" aria-label="Paths">
+  <a class="back" href="./library.html#demos">Demos</a>
+  <div id="stops" class="segment" role="group" aria-label="Go to"></div>
+  <a id="all" href="./paths.html" hidden>All paths</a>
+  <select id="kind" aria-label="Path type" hidden></select>
+  <select id="quality" aria-label="Quality"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
+  <button id="stones" type="button" aria-pressed="false">Road stones</button>
+</nav>
+<script type="module" src="./paths.js"></script>
+</body>
+</html>

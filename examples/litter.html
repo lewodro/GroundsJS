@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Updated GroundsJS demo navigation and controls. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f1b24'/%3E%3Cpath fill='%23ffd387' d='M3 11 16 4l13 7-13 7z'/%3E%3Cpath fill='none' stroke='%23ffd387' stroke-width='2' d='m3 16 13 7 13-7M3 21l13 7 13-7'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./controls.css">
+<title>GroundsJS · Litter</title>
+<nav class="bar" aria-label="Ground litter">
+  <a class="back" href="./library.html#demos">Demos</a>
+  <select id="bed" aria-label="Litter"></select>
+  <select id="view" aria-label="View"><option value="eye">Eye</option><option value="near">Detail</option><option value="far">Wide</option></select>
+  <select id="quality" aria-label="Quality"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
+</nav>
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js"}}</script>
+<script type="module">
+import * as T from 'three'
+import {onDemand} from './frames.js'
+import {mergeGeometries} from '../node_modules/three/examples/jsm/utils/BufferGeometryUtils.js'
+import {createLitter} from '../src/litter/index.js'
+import {leafPrints} from './litter-prints.js'
+import {slabs} from '../src/surfaces/slabs.js'
+import {createGrounds} from '../src/height.js'
+import {loadTextures} from '../src/textures.js'
+performance.mark('litter-modules')
+const params=new URLSearchParams(location.search)
+const densities={crossing:460,roots:28,ivy:790,autumn:320,drift:790,needles:1280,mulch:910,verge:460,wall:4700}
+const bedMenu=document.getElementById('bed')
+for(const key of Object.keys(densities)) bedMenu.add(new Option(key[0].toUpperCase()+key.slice(1),key))
+bedMenu.value='autumn'
+for(const menu of document.querySelectorAll('select')){
+  if([...menu.options].some(o=>o.value===params.get(menu.id))) menu.value=params.get(menu.id)
+  menu.onchange=()=>{params.set(menu.id,menu.value); location.search=params}
+}
+const bedType=bedMenu.value,view=document.getElementById('view').value,quality=document.getElementById('quality').value
+const maps=bedType==='roots'?loadTextures():null
+const renderer=new T.WebGLRenderer({antialias:quality!=='low'})
+renderer.shadowMap.enabled=true
+// This study has fixed light and geometry. Reuse the initial depth pass.
+renderer.shadowMap.autoUpdate=false
+renderer.shadowMap.needsUpdate=true
+renderer.setSize(innerWidth,innerHeight)
+document.body.append(renderer.domElement)
+const scene=new T.Scene(), camera=new T.PerspectiveCamera(54,innerWidth/innerHeight,.015,80)
+scene.background=new T.Color(0xc8cac4)
+const sun=new T.DirectionalLight(0xffe6c6,3.8)
+sun.position.set(-5,2,3)
+if(bedType==='ivy'){
+  sun.color.set(0xffdfaa)
+  sun.intensity=5.1
+  sun.position.y=3.25
+}
+sun.castShadow=true
+Object.assign(sun.shadow.camera,{left:-4,right:4,bottom:-4,top:4,near:.1,far:16})
+sun.shadow.mapSize.setScalar(view==='near'||quality==='low'?1024:2048)
+if(view==='near') Object.assign(sun.shadow.camera,{left:-1,right:1,bottom:-1,top:1})
+sun.shadow.camera.updateProjectionMatrix()
+sun.shadow.normalBias=.001
+if(bedType==='roots'){
+  renderer.shadowMap.type=T.PCFShadowMap
+  sun.shadow.radius=view==='near'?2:3.5
+}
+scene.add(sun,new T.HemisphereLight(0xe4eeff,0xa38369,bedType==='ivy'?2.12:1.52))
+const wall=bedType==='wall'
+const shelter=z=>Math.exp(-14*Math.sin((z+.55)*Math.PI/2.4)**2)
+function wallDeposit(x,z){
+  const edge=-.15+.12*+(shelter(z)>.55)
+  // A broad wake behind each pier frays into several smaller tongues.
+  const wake=shelter(z-.19)
+  const gust=.48*Math.sin(13*z+7*x)+.33*Math.sin(19*z-17*x)+.19*Math.sin(39*z)
+  const width=.077+.24*wake+.059*gust
+  const main=Math.exp(-(((x-edge-.04)/width)**2))
+  const tongue=(.18+.61*wake)*Math.exp(-(((x-edge-.19-.16*gust)/.076)**2))
+  // Husks collect in transverse slab joints beyond the wind shadow.
+  const joint=z-.6*Math.round(z/.6)
+  const seam=Math.exp(-((joint+.014*gust)**2)/.0019)
+  const tail=Math.exp(-((x-edge-.25)**2)/.134)
+  return x<edge?0:Math.max(main,tongue,seam*tail*(.45+.32*gust))
+}
+// Leaves and husks lose speed in the boundary layer along the wall.
+// Curl the approaching flow around the leading corner of each pier.
+function wallFlow(x,z){
+  const pier=shelter(z)
+  const lee=shelter(z-.19)
+  const ripple=.015*Math.sin(16*z)+.011*Math.cos(23*z+6*x)
+  const toe=-.124+.135*pier+.092*lee+ripple
+  const gap=x-toe
+  const turn=.19*Math.exp(-32*gap*gap)*Math.sin((z+.55)*Math.PI/1.2)
+  const joint=z-.6*Math.round(z/.6)
+  const trapped=Math.exp(-joint*joint*153)
+  return [-.59*Math.tanh(gap*3.6)*(1-.67*trapped),
+    (.105+.064*Math.sin(z*7)+turn)*(1-trapped)-joint*trapped]
+}
+function pathDebris(x,z){
+  const verge=Math.abs(x+.56-.19*Math.sin(3*z))-.67
+  const shoulder=Math.exp(-9*verge*verge)
+  const drift=.39+.23*Math.sin(9*z+5*x)+.21*Math.cos(23*x-12*z)
+  return .045+shoulder*drift+.29*Math.max(0,Math.sin(7*x+4*z))**6
+}
+function walkedLine(x,z){
+  // Separate the diffuse traffic corridor from the narrower line
+  // walked around the outside of the bend.
+  const bypass=Math.max(0,Math.sin(1.37*z+.64))
+  const centre=.23+.22*Math.sin(1.43*z)+.045*Math.cos(z*5)
+  const track=x-centre+.034*Math.sin(13*z+7*x)+.018*Math.cos(23*z-9*x)
+  // Alternating soles leave a ragged, compacted strip between leaf banks.
+  const step=Math.round(z/.62)
+  const side=(step&1)?1:-1
+  const heel=(track-.11*side-.033*Math.sin(step*7))/.115
+  const toe=(z-step*.62)/.235
+  // Small catchments between steps hold crushed fragments.
+  const catchment=Math.max(0,Math.sin(11*z+5*x)*Math.cos(14*x-3*z))
+  const sole=Math.exp(-heel*heel-toe*toe)
+  const shoulder=track+.62*bypass+.05*Math.sin(8*z)
+  const traffic=(.46+.25*Math.cos(2.6*z))*Math.exp(-8*track*track)
+    +.61*bypass*Math.exp(-19*shoulder*shoulder)
+  return Math.min(1,traffic*(1-.66*catchment)+.59*sole)
+}
+const size=[8,12]
+// Scour and deposited sand share the mesh and the foot query.
+function sand(x,z){
+  const u=x+.62,r=Math.hypot(u,z)
+  const a=Math.atan2(z,u)
+  const wake=Math.sin(8*a+.93*Math.sin(3*a+5*r)+.51*Math.sin(13*z))
+  const bank=Math.exp(-((r-.7)**2)/.44)*(1-Math.exp(-14*r*r))
+  return bank*(.039*Math.max(0,wake)**3-.026*Math.min(0,wake)**2
+    +.008*Math.sin(29*x+6*z)*Math.sin(21*z))
+}
+// Runoff picks up tannins and wicks back into the porous joint edges.
+const stained={...slabs,glsl:slabs.glsl.replace('void slabsSurface','void sawnSurface')+`
+uniform sampler2D fallen;
+void slabsSurface(vec2 p,inout Surface s){
+  sawnSurface(p,s);
+  vec2 local;
+  vec4 tile=slabsCell(p,local);
+  vec2 gap=vec2(.45,.3)-abs(local);
+  vec3 run=gTex(p*.31+tile.xy,.31);
+  vec3 fleck=gTex(p*2.7+run.rg*.25,2.7);
+  float d=min(gap.x,gap.y);
+  float wick=(1.-smoothstep(.003,.005+.003*fleck.g,d))*smoothstep(.28,.65,run.r);
+  float pool=smoothstep(.43,.73,run.g*.72+fleck.b*.28);
+  float damp=clamp(wick*(.44+run.b)+pool*.65,0.,1.);
+  float printWet=texture2D(fallen,p/vec2(8.,12.)+.5).r;
+  float tannin=printWet*smoothstep(.17,.6,fleck.g);
+  damp=max(damp,printWet);
+  s.colour*=mix(vec3(1.),vec3(.75,.51,.29),tannin);
+  s.colour*=1.-.49*damp;
+  s.rough=mix(s.rough,.26,damp);
+  s.slope*=1.-.56*damp;
+}`}
+// Water lingers where successive steps have displaced the loam.
+function compressed(x,z){
+  const load=walkedLine(x,z)
+  return load*load*(.66+.23*Math.sin(16*x+7*z)+.11*Math.cos(21*z))
+}
+const ground=createLitter({bedType,size,quality,
+  wear:bedType==='mulch'?walkedLine:undefined,
+  damp:bedType==='mulch'?(x,z)=>.035+.62*compressed(x,z):undefined,
+  grounds:bedType==='roots'?createGrounds({height:sand,uneven:.004}):
+    bedType==='mulch'?createGrounds({height:(x,z)=>-.021*compressed(x,z),uneven:.003}):undefined,
+  cell:bedType==='roots'?.032:undefined,density:densities[bedType],
+  layers:[bedType==='roots'?'gravel':bedType==='ivy'?{surface:'forestFloor',tint:[.88,.97,.76]}:bedType==='autumn'?{surface:stained}:wall?'slabs':'forestFloor'],wetness:bedType==='mulch'?.85:.12,
+  textures:await maps??undefined,
+  sourceBounds:wall?[-.75,-size[1]/2,1.9,size[1]/2]:undefined,
+  transport:wall?wallFlow:bedType==="drift"?(x,z)=>[.36*Math.tanh(.35*Math.sin(2*z)-x),.27+.11*Math.cos(4*x)]:undefined,
+  contacts:wall?[(x,z)=>Math.max(0,x+.15-.12*shelter(z))]:[],
+  pressure:bedType==='mulch'?walkedLine:(x,z)=>Math.exp(-18*(x-.85-.12*Math.sin(z))**2),
+  deposit:bedType==='crossing'?pathDebris:bedType==="ivy"?(x,z)=>.25+.52*Math.sin(2*x+Math.sin(4*z))**4+.35*Math.exp(-.65*(x*x+z*z)):bedType==="mulch"?(x,z)=>(.16+.84*Math.exp(-((x+.16*Math.sin(6*z))**2)))*(1-.44*walkedLine(x,z)):wall?wallDeposit:undefined})
+performance.mark('litter-bed')
+scene.add(ground.group)
+if(bedType==='autumn'){
+  const mat=ground.mesh.material,compile=mat.onBeforeCompile
+  const value=leafPrints(ground.group,size)
+  mat.onBeforeCompile=(shader,renderer)=>{
+    compile(shader,renderer)
+    shader.uniforms.fallen={value}
+  }
+  mat.addEventListener('dispose',()=>value.dispose())
+}
+if(wall){
+  const blocks=[]
+  function stone(x,y,z,w,h,d,tone){
+    const tint=new T.Color(tone)
+    const pointing=d>10
+    const geo=pointing?new T.BoxGeometry(w,h,d,2,52,800):new T.BoxGeometry(w,h,d,5,16,24)
+    const p=geo.attributes.position
+    const rgb=[]
+    const rubble=w===.4
+    const radius=rubble?.0035:Math.min(.006,h*.14)
+    const limit=new T.Vector3(w/2-radius,h/2-radius,d/2-radius)
+    const point=new T.Vector3(),core=new T.Vector3(),delta=new T.Vector3()
+    for(let i=0;i<p.count;i++){
+      point.fromBufferAttribute(p,i)
+      core.set(T.MathUtils.clamp(point.x,-limit.x,limit.x),
+        T.MathUtils.clamp(point.y,-limit.y,limit.y),T.MathUtils.clamp(point.z,-limit.z,limit.z))
+      const value=Math.sin(127.1*point.x+311.7*(z+point.z)+74.7*(y+point.y))*43758.5453
+      const grit=2*(value-Math.floor(value))-1
+      delta.subVectors(point,core).normalize().multiplyScalar(radius*(.88+.23*grit+.12*Math.sin(52*point.z+9*y)))
+      point.addVectors(core,delta)
+      // Shallow, hand-tooled mortar sits a few millimetres behind
+      // the face. The same stone shader exposes aggregate in the joints.
+      if(pointing){
+        const trowel=Math.sin(76*point.y+.82*Math.sin(19*point.z))
+        point.x+=.0012*trowel+.0015*grit
+      }
+      if(rubble){
+        // Bed boundaries share the same displacement on adjoining
+        // stones. Break off individual corners inside that envelope.
+        const along=z+point.z,level=y+point.y
+        const rise=.009*Math.sin(13*along+level*21)+.005*Math.sin(34*along-17*level)
+        const corner=Math.max(0,1-(d/2-Math.abs(point.z))/.048)
+        const edge=Math.max(0,1-(h/2-Math.abs(point.y))/.029)
+        // A conchoidal break removes a wedge along a bed edge. Vary
+        // width and position independently of the adjacent corner.
+        const scar=(.21+.53*Math.sin(83*z+13*y)**2)*d-d*.5
+        const flank=point.y*Math.cos(z*93)>0
+        const mouth=Math.max(0,1-Math.abs(point.z-scar)/(.023+.019*Math.cos(z*51)**2))
+        const wedge=flank?.016*Math.max(0,mouth+edge-1):0
+        const chip=corner*edge*(.004+.013*Math.sin(31*z+Math.sign(point.z)+y*16)**2)
+        point.z+=.009*Math.sin(22*level+7*along)-Math.sign(point.z)*chip
+        point.y+=rise-Math.sign(point.y)*(chip*.74+wedge*.47)
+        const cleft=Math.sin(38*along+17*level+1.6*Math.cos(31*level+z))
+        point.x+=.002*grit+.004*cleft+.002*Math.cos(70*along-40*level)-chip-wedge
+        // Keep intact face vertices ahead of the highest mortar grains.
+        // Allow pointing to show through only at the fractured edges.
+        if(point.x>.16) point.x=Math.max(point.x,-.155-x-chip-wedge)
+      }
+      p.setXYZ(i,point.x,point.y,point.z)
+      const damp=1-.63*Math.exp(-15*Math.max(0,y+point.y))
+      const c=damp*(.89+.08*grit+.07*Math.sin(35*(z+point.z)+11*point.y))
+      rgb.push(c*tint.r,c*tint.g,c*.97*tint.b)
+    }
+    // Negative values identify the recessed lime bed. Positive values
+    // rotate the mineral layers separately for each dressed block.
+    const strata=pointing||w===.554?-1:.5+.5*Math.sin(91*z+27*y)
+    geo.setAttribute('strata',new T.BufferAttribute(new Float32Array(p.count).fill(strata),1))
+    geo.setAttribute('color',new T.Float32BufferAttribute(rgb,3))
+    geo.computeVertexNormals()
+    blocks.push(geo.translate(x,y,z))
+  }
+  function finishWall(){
+    const block=new T.Mesh(mergeGeometries(blocks),new T.MeshStandardMaterial({vertexColors:true}))
+    for(const geo of blocks) geo.dispose()
+    block.material.onBeforeCompile=shader=>{
+      shader.vertexShader='attribute float strata; varying float bed; varying vec3 stonePoint;\n'+shader.vertexShader.replace(
+        '#include <begin_vertex>','#include <begin_vertex>\nbed=strata;stonePoint=position;')
+      shader.fragmentShader=`varying float bed; varying vec3 stonePoint;
+        float stoneHash(vec2 p){
+          vec3 q=fract(p.xyx*.1031);
+          q+=dot(q,q.yzx+33.33);
+          return fract((q.x+q.y)*q.z);
+        }
+        float gritAt(vec2 p){
+          vec2 b=floor(p),f=fract(p);
+          f=f*f*(3.-2.*f);
+          return mix(mix(stoneHash(b),stoneHash(b+vec2(1,0)),f.x),
+                     mix(stoneHash(b+vec2(0,1)),stoneHash(b+1.),f.x),f.y);
+        }
+      `+shader.fragmentShader.replace(
+        '#include <color_fragment>',`#include <color_fragment>
+          // Use all three axes. Top and end faces need independent pores.
+          vec2 p=stonePoint.zy+stonePoint.x*vec2(.65,-.79);
+          float fp=length(fwidth(p));
+          // Warp the bedding planes around small inclusions.
+          float angle=.63*(bed-.5);
+          vec2 bedding=mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*p+bed;
+          bedding.y+=.007*gritAt(p*24.)+.002*gritAt(p*83.);
+          float sediment=.55*gritAt(bedding*vec2(21.,134.))
+            +.45*gritAt(bedding*vec2(57.,305.));
+          vec2 warped=mat2(.8,.6,-.6,.8)*p+.003*sediment;
+          float pore=gritAt(warped*383.);
+          float grain=gritAt(p*1390.);
+          float pit=smoothstep(.64,.84,.72*pore+.28*sediment);
+          // Match normal detail to the resolved stone footprint, too.
+          float close=1.-smoothstep(.0008,.0038,fp);
+          float broad=1.-smoothstep(.002,.011,fp);
+          float height=.0016*broad*sediment+close*(.00054*pore-.0011*pit+.00013*grain);
+          float rind=gritAt(bedding*vec2(16.,57.)+.38*sediment);
+          float seam=smoothstep(.64,.79,rind);
+          float sand=gritAt(p*247.);
+          if(bed<0.){
+            // Short trowel grooves and exposed sand in the pointing.
+            float tool=gritAt(p*vec2(31.,171.));
+            height=broad*(.0011*tool+.0014*sand);
+            diffuseColor.rgb*=.72+.38*tool+.29*sand;
+          }else{
+            height+=broad*(.0028*rind-.0016*seam);
+            diffuseColor.rgb*=1.13-.27*rind-.16*seam;
+          }
+          diffuseColor.rgb*=1.-.49*pit*close;
+          diffuseColor.rgb*=.79+.41*sediment+
+            (1.-smoothstep(.001,.006,fp))*.54*(pore-.5)+
+            (1.-smoothstep(.00035,.0016,fp))*.46*(grain-.5);`).replace(
+        '#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+          vec3 a=cross(dFdy(-vViewPosition),normal);
+          vec3 b=cross(normal,dFdx(-vViewPosition));
+          float det=dot(dFdx(-vViewPosition),a);
+          vec3 grad=sign(det)*(a*dFdx(height)+b*dFdy(height))/max(1e-10,abs(det));
+          normal=normalize(normal-grad*broad/(1.+length(grad)));`)
+    }
+    block.castShadow=block.receiveShadow=true
+    scene.add(block)
+  }
+  // Recess mortar behind the chipped arrises of hand-sized blocks.
+  stone(-.35,.25,0,.382,.575,12.4,0xb7af97)
+  // Low cushions merge at the damp toe. Seed new patches farther up
+  // in the sheltered vertical joints of the first course.
+  const moss=new T.InstancedMesh(new T.IcosahedronGeometry(1,0),
+    new T.MeshStandardMaterial({roughness:1,flatShading:true}),12000)
+  // Break the cushions into small overlapping fronds. Keep the
+  // underside dark and move individual tips out of the round envelope.
+  const bud=moss.geometry.attributes.position
+  const shade=[]
+  for(let i=0;i<bud.count;i++){
+    const x=bud.getX(i),y=bud.getY(i),z=bud.getZ(i)
+    const d=.79+.26*Math.sin(13*x+8*y-7*z)
+    bud.setXYZ(i,x*d,y*d,z*d)
+    const light=.71+.45*x+.25*y
+    shade.push(light,light,light*.77)
+  }
+  moss.geometry.setAttribute('color',new T.Float32BufferAttribute(shade,3))
+  moss.geometry.computeVertexNormals()
+  moss.material.vertexColors=true
+  moss.material.onBeforeCompile=shader=>{
+    shader.vertexShader='varying vec3 tip;\n'+shader.vertexShader.replace(
+      '#include <begin_vertex>','#include <begin_vertex>\ntip=(instanceMatrix*vec4(position,1.)).xyz;')
+    shader.fragmentShader='varying vec3 tip;\n'+shader.fragmentShader.replace(
+      '#include <color_fragment>',`#include <color_fragment>
+      vec3 grain=floor(tip*vec3(1800.,950.,1800.));
+      float speck=fract(sin(dot(grain,vec3(31.3,17.1,47.9)))*1344.);
+      diffuseColor.rgb*=mix(vec3(.39),vec3(1.93,1.87,1.1),speck);`)
+  }
+  const tuft=new T.Object3D(),tone=new T.Color()
+  let seed=847,used=0
+  const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+  function cushion(x,y,z,r){
+    if(used>=moss.count) return
+    tuft.position.set(x,y,z)
+    tuft.rotation.set(random(),random()*.46,random()*.52)
+    tuft.scale.set(.36*r,.73*r,1.22*r)
+    tuft.updateMatrix()
+    moss.setMatrixAt(used,tuft.matrix)
+    tone.setHex(random()<.36?0x626130:0x465222).multiplyScalar(.56+random()*.92)
+    moss.setColorAt(used++,tone)
+  }
+  const faces=[0x998e7c,0x897d6d,0x776b5e,0x948779,0x82766a]
+  for(let row=0;row<3;row++){
+    let z=-6.2-(row%2)*.14
+    for(let i=0;z<6.2;i++){
+      const span=.155+.253*Math.sin(i*43+row*17)**2
+      const proud=.004*Math.cos(i*13+row)
+      const bottom=-.015+.188*row
+      const split=.066+.052*Math.sin(31*z)**2
+      if(span>.23 && Math.cos(i*13+row*4)>.12){
+        stone(-.35+proud,bottom+.094,z+span*.5,.4,.181,span-.007,faces[(i+2*row)%5])
+      }else{
+        stone(-.35+proud,bottom+split*.5,z+span*.5,.4,split-.006,span-.007,faces[(i+2*row)%5])
+        stone(-.35-proud,bottom+.094+split*.5,z+span*.5,.4,.182-split,span-.007,faces[(i+row+1)%5])
+      }
+      if(!row){
+        for(let j=0;j<92;j++){
+          const at=z+random()*span
+          const moisture=.48+.31*Math.sin(at*8)+.22*Math.cos(at*22)+.15*Math.sin(at*79)
+          const joint=Math.exp(-((at-z)**2)/.00029)
+          if(random()>moisture+joint) continue
+          const h=.003+random()**2*(.023*moisture+.066*joint)
+          const x=-.15+proud+.002-.009*joint
+          cushion(x,h,at,.003+random()*.009)
+          for(let k=0;k<3;k++) cushion(x+.004,h+.005*random(),at+.009*(random()-.5),.001+random()*.004)
+        }
+      }
+      z+=span
+    }
+  }
+  moss.count=used
+  moss.castShadow=moss.receiveShadow=true
+  scene.add(moss)
+  // Lay coping between the pier faces with a slight drip overhang.
+  for(let i=-2;i<3;i++){
+    const start=2.4*i-.55+.16
+    for(let k=0;k<5;k++){
+      const span=2.08/5
+      stone(-.35,.576+.001*Math.sin(i+3*k),start+span*(k+.5),
+        .442,.061,span-.008,faces[(k+i+5)%5])
+    }
+  }
+  for(let i=-2;i<=2;i++){
+    const z=2.4*i-.55
+    // Tie the piers into the masonry with alternating long and split
+    // courses. Leave the solid core just behind the exposed returns.
+    stone(-.32,.34,z,.554,.746,.296,0xa99b86)
+    for(let row=0;row<7;row++){
+      const y=.019+row*.106
+      const inset=.003*Math.sin(i+row*2)
+      if(row%2){
+        const cut=.12+.055*Math.sin(i*17+row)**2
+        stone(-.32+inset,y,z-.16+cut/2,.58,.099,cut-.006,faces[row%5])
+        stone(-.32-inset,y,z+cut/2,.58,.099,.314-cut,faces[(row+1)%5])
+      }else stone(-.32+inset,y,z,.58,.1,.32,faces[(row+i+5)%5])
+    }
+    stone(-.32,.735,z,.63,.055,.38,0xaba08b)
+  }
+  finishWall()
+}
+// Low boughs reach towards the light. Their leaves and twigs cast
+// real shadows on the collar instead of painting a shadow into the soil.
+function crown(){
+  const limbs=[],up=new T.Vector3(0,1,0),tip=new T.Object3D()
+  let seed=365,used=0
+  const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
+  const leaves=new T.InstancedMesh(new T.CircleGeometry(1,7),
+    new T.MeshStandardMaterial({color:0x637032,side:T.DoubleSide}),10000)
+  function branch(a,b,r,level){
+    const dir=b.clone().sub(a)
+    const limb=new T.CylinderGeometry(r*.56,r,dir.length(),6)
+    limb.applyQuaternion(new T.Quaternion().setFromUnitVectors(up,dir.normalize()))
+    limb.translate((a.x+b.x)/2,(a.y+b.y)/2,(a.z+b.z)/2)
+    limbs.push(limb)
+    if(level){
+      for(let j=0;j<4;j++){
+        const start=a.clone().lerp(b,.52+.16*j)
+        const side=new T.Vector3(dir.z,0,-dir.x).multiplyScalar((j%2?1:-1)*(.35+random()))
+        const end=start.clone().addScaledVector(dir.clone().add(side).normalize(),(.29+.29*level)*(.74+.45*random()))
+        end.y+=.36*random()-.26
+        branch(start,end,r*.47,level-1)
+      }
+    }else for(let j=0;j<42;j++){
+      tip.position.copy(a).lerp(b,random()).add(new T.Vector3(random()-.5,random()-.5,random()-.5).multiplyScalar(.42))
+      tip.rotation.set(random()*3,random()*3,random()*3)
+      tip.scale.set(.045+random()*.05,.035+random()*.04,1)
+      if(bedType==='ivy') tip.scale.multiplyScalar(.72)
+      tip.updateMatrix()
+      leaves.setMatrixAt(used++,tip.matrix)
+    }
+  }
+  for(let i=0;i<12;i++){
+    const a=2.4*i,y=1.67+.12*i
+    branch(new T.Vector3(-.62,y,0),new T.Vector3(-.62+1.54*Math.cos(a),y+.38,1.54*Math.sin(a)),.067,2)
+  }
+  // Low spreading limbs on the sunward side reach into the rays
+  // that graze the foot of the tree at this solar elevation.
+  for(let i=0;i<2;i++){
+    const a=2.44+i*.31
+    branch(new T.Vector3(-.62,1.94+i*.28,0),
+      new T.Vector3(-.62+2.7*Math.cos(a),1.69+i*.12,2.7*Math.sin(a)),.078,2)
+  }
+  leaves.count=used
+  const wood=new T.Mesh(mergeGeometries(limbs),new T.MeshStandardMaterial({color:0x514433}))
+  for(const limb of limbs) limb.dispose()
+  leaves.castShadow=wood.castShadow=true
+  scene.add(wood,leaves)
+}
+if(bedType==='roots'||bedType==='ivy') crown()
+camera.position.set(...(view==='near'?[.15,.32,.24]:view==='far'?[2,5,14]:[.24,1.7,2.25]))
+if(wall && view==='eye') camera.position.set(.82,1.7,2.25)
+camera.lookAt(0,0,0)
+if(view==='eye'){camera.fov=38;camera.updateProjectionMatrix()}
+if(view==='far'){camera.zoom=1.85;camera.updateProjectionMatrix()}
+camera.updateMatrixWorld()
+ground.update(camera)
+// The study camera never moves. Retain every piece whose bounding
+// sphere or swept sun shadow can reach the photographed area. Compact
+// each LOD independently because its bounds include different details.
+const frustum=new T.Frustum(), vp=new T.Matrix4()
+const light=sun.position.clone().normalize()
+const sphere=new T.Sphere(),transform=new T.Matrix4()
+const spare=new T.Matrix4(), tint=new T.Color()
+ground.group.updateMatrixWorld()
+function compact(mesh){
+  if(!mesh.isInstancedMesh||!mesh.parent.isLOD) return
+  // A tile straddling a distance threshold used to submit full six-ring
+  // maple blades even for distant crumbs. Split paired instances by
+  // their projected length once, after taking the full print impression.
+  const projected=bedType==='autumn'
+  const fine=mesh===mesh.parent.children[0]
+  if(projected) mesh.parent.autoUpdate=false
+  const geo=mesh.geometry
+  if(!geo.boundingSphere) geo.computeBoundingSphere()
+  let keep=0
+  for(let i=0;i<mesh.instanceMatrix.count;i++){
+    mesh.getMatrixAt(i,transform)
+    transform.premultiply(mesh.matrixWorld)
+    if(projected){
+      const m=transform.elements,c=camera.matrixWorldInverse.elements
+      const depth=-(c[2]*m[12]+c[6]*m[13]+c[10]*m[14]+c[14])
+      const pixels=Math.hypot(m[0],m[1],m[2])*innerHeight*camera.projectionMatrix.elements[5]*.5
+      if(fine!==(pixels>42*depth)) continue
+    }
+    sphere.copy(geo.boundingSphere).applyMatrix4(transform)
+    // Include neighbouring shadow taps and the biased receiver position.
+    sphere.radius+=.035
+    // All nine study beds lie above -0.25 m. Clip the shadow ray
+    // against each expanded frustum plane down to that depth.
+    let enter=0,exit=Math.max(0,(sphere.center.y+sphere.radius+.25)/light.y)
+    for(const plane of frustum.planes){
+      const d=plane.distanceToPoint(sphere.center)+sphere.radius
+      const slope=plane.normal.dot(light)
+      if(slope>0) exit=Math.min(exit,d/slope)
+      else if(slope<0) enter=Math.max(enter,d/slope)
+      else if(d<0) exit=-1
+      if(exit<enter) break
+    }
+    if(exit<enter) continue
+    if(keep!==i){
+      // Swap culled leaves to the tail so a wider window can recover them.
+      mesh.getMatrixAt(keep,spare)
+      mesh.getColorAt(keep,tint)
+      mesh.instanceMatrix.copyAt(keep,mesh.instanceMatrix,i)
+      mesh.instanceColor.copyAt(keep,mesh.instanceColor,i)
+      mesh.setMatrixAt(i,spare)
+      mesh.setColorAt(i,tint)
+    }
+    keep++
+  }
+  mesh.count=keep
+  mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true
+  if(projected) mesh.visible=keep>0
+  mesh.boundingSphere=null
+}
+function draw(){
+  frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+  ground.group.traverse(compact)
+  renderer.shadowMap.needsUpdate=true
+  renderer.render(scene,camera)
+}
+const resize=onDemand(()=>{
+  renderer.setSize(innerWidth,innerHeight)
+  camera.aspect=innerWidth/innerHeight
+  camera.updateProjectionMatrix()
+  draw()
+})
+addEventListener('resize',resize)
+draw()
+performance.mark('litter-submit')
+document.title='ready'
+</script>

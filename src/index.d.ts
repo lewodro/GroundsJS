@@ -1,0 +1,561 @@
+// GroundsJS, https://github.com/maxliebscher/GroundsJS
+// SPDX-FileCopyrightText: 2026 Max Liebscher
+// SPDX-License-Identifier: Apache-2.0
+// Modified to include field ways.
+import type {
+  Camera,
+  ColorRepresentation,
+  DataTexture,
+  Group,
+  Mesh,
+  MeshStandardMaterial,
+  Object3D,
+  Texture,
+  Vector3,
+  WebGLRenderer
+} from 'three'
+import type {
+  GroundNormal,
+  GroundPathOptions,
+  Grounds,
+  CreateGroundsOptions,
+  SignedDistance,
+  XZPoint,
+  XZSize
+} from './height.js'
+export { createGrounds } from './height.js'
+export type {
+  SampledGrounds, BasinOptions, GroundBakeOptions, GroundGrid, GroundHit, GroundLevel, StandingPlace, WalkingLine,
+  ApplyGroundOptions,
+  CreateGroundsOptions,
+  GroundAreaOptions,
+  GroundNormal,
+  GroundPath,
+  GroundPathOptions,
+  GroundSample,
+  Grounds,
+  HeightFunction,
+  SignedDistance,
+  XZPoint,
+  XZSize
+} from './height.js'
+export { createPaving, createPavingMaterial, pavingKinds } from './paving.js'
+export type {
+  CreatePavingMaterialOptions,
+  CreatePavingOptions,
+  Paving,
+  PavingBond,
+  PavingKind,
+  PavingKindName,
+  PavingKindOverrides,
+  PavingLook,
+  PavingStone
+} from './paving.js'
+
+/** Three fixed quality levels supported by the ground shaders and scatter. */
+export type QualityLevel = 'high' | 'medium' | 'low'
+export interface QualitySettings {
+  relief: number
+  blades: number
+  density: number
+  stones: boolean
+}
+export const QUALITY: Record<QualityLevel, QualitySettings>
+
+export type ScalarFunction = (x: number, z: number) => number
+export type FieldValue = number | ScalarFunction
+export type LinearRgb = readonly [red: number, green: number, blue: number]
+export type SurfaceTint = ColorRepresentation | LinearRgb
+
+/** A texture set returned by loadTextures. The caller owns its lifetime. */
+export interface GroundTextures {
+  gravel: Texture
+  gravelNormal: Texture
+  lawn: Texture
+  dispose(): void
+}
+
+export interface GroundUniform<T = unknown> {
+  value: T
+}
+export type GroundUniforms = Record<string, GroundUniform>
+
+export interface GroundEdgeOptions {
+  /** Maximum movement of the lawn outline, in metres (0 to 0.2). */
+  ragged?: number
+  /** How far loose earth spills from the lawn edge, in metres. */
+  spill?: number
+}
+
+export interface GroundCover {
+  /** Distance from the camera at which plants start to thin, in metres. */
+  near: number
+  /** Distance from the camera at which plants disappear, in metres. */
+  far: number
+  /** Writes linear red, green, blue and covered share (RGBA, each 0 to 1) to `out`. */
+  colour(x: number, z: number, out: [number, number, number, number]): void
+}
+
+export type ContactInput =
+  | SignedDistance
+  | { shape: SignedDistance; reach?: number }
+  | BakedContacts
+
+export interface BakedContacts {
+  /** Raster width and height in texels. */
+  size: readonly [width: number, height: number]
+  shade(x: number, z: number): number
+}
+
+export interface CreateGroundOptions {
+  /** Required image maps from loadTextures(). */
+  textures: GroundTextures
+  grounds?: Grounds
+  size?: XZSize
+  centre?: XZPoint
+  cell?: number
+  /** Signed distance functions; negative means inside. */
+  lawn?: SignedDistance | null
+  bed?: SignedDistance | null
+  hole?: SignedDistance | null
+  contacts?: readonly ContactInput[]
+  edge?: GroundEdgeOptions
+  patches?: number
+  cover?: GroundCover | null
+  looseness?: FieldValue
+  damp?: FieldValue
+  wetness?: number
+  tint?: ColorRepresentation
+  bedHeight?: number
+  holeDepth?: number
+  bedColours?: readonly ColorRepresentation[] | null
+  sun?: Vector3
+  quality?: QualityLevel
+}
+
+export interface Ground {
+  group: Group
+  mesh: Mesh
+  uniforms: GroundUniforms
+  readonly quality: QualityLevel
+  /** Height at a walkable point, or null over a hole or outside the extent. */
+  at(x: number, z: number): number | null
+  setQuality(quality: QualityLevel): void
+  setWetness(value: number): void
+  setSun(direction: Vector3): void
+  setContacts(contacts: readonly ContactInput[]): void
+  setCover(cover: GroundCover | null): void
+  update(camera: Camera, seconds?: number): void
+  dispose(): void
+}
+
+/** Builds a complete ground mesh around a createGrounds height field. */
+export function createGround(options: CreateGroundOptions): Ground
+
+export interface SurfaceStepDescription {
+  kind: string
+  material: string
+  hard: boolean
+}
+
+export interface SurfaceClodsDescription {
+  round?: boolean
+  angular?: boolean
+  palette?: readonly number[]
+  cell: number
+  share: number
+  radius: readonly [minimum: number, maximum: number]
+}
+
+/** Extensible surface record consumed by the registry and shader compiler. */
+export interface SurfaceDescription {
+  name: string
+  title?: string
+  family?: string
+  step: SurfaceStepDescription
+  depth(x: number, z: number): number
+  swell?: ScalarFunction
+  relief?: number
+  glsl: string
+  pars?: string
+  chunks?: readonly string[]
+  needs?: readonly string[]
+  maps?: readonly string[]
+  stones?: boolean
+  blades?: boolean
+  clods?: SurfaceClodsDescription
+  world?: boolean
+  shader?: string
+  /** Present on the registered cartTrack surface. */
+  profile?: (points: readonly XZPoint[], options?: Omit<import('./height.js').GroundPathOptions, 'points'>) => Grounds
+  /** Present on the registered parquet surface. */
+  block?: (x: number, z: number) => { along: boolean; i: number; j: number }
+}
+
+export type BuiltInSurfaceName =
+  | 'gravel'
+  | 'cartTrack'
+  | 'lawn'
+  | 'bed'
+  | 'slabs'
+  | 'cobbles'
+  | 'planks'
+  | 'floorboards'
+  | 'parquet'
+  | 'treadPlate'
+  | 'asphalt'
+  | 'rammedEarth'
+  | 'sand'
+  | 'tilth'
+  | 'snow'
+  | 'wildCobbles'
+  | 'aggregate'
+  | 'oldConcrete'
+  | 'roadSlabs'
+  | 'pavers'
+  | 'clinker'
+  | 'polygonSlabs'
+  | 'terrazzo'
+  | 'largeTerrazzo'
+  | 'roadAsphalt'
+  | 'encaustic' | 'romanMosaic'
+  | 'zebraCrossing' | 'tramJunction' | 'brokenAsphalt'
+  | 'ballast'
+  | 'pebbles'
+  | 'desert'
+  | 'volcanic'
+  | 'forestFloor'
+  | 'forestTrack'
+  | 'ploughed'
+  | 'sown'
+  | 'crackedClay'
+  | 'curledMud'
+  | 'dryingPool'
+  | 'hotEarth'
+  | 'clayRills'
+  | 'wadiGravel'
+  | 'saltPan'
+  | 'ashStripes'
+  | 'lavaRafts'
+  | 'rainPits'
+  | 'honeycombRock'
+  | 'windCrust'
+  | 'slateScree'
+  | 'duneTrail'
+  | 'churnedLoam'
+  | 'ironMud'
+  | 'washedSilt'
+  | 'slush'
+  | 'ruttedIce'
+  | 'puddleIce'
+
+export interface CartTrackSurfaceDescription extends SurfaceDescription {
+  profile(points: readonly XZPoint[], options?: Omit<GroundPathOptions, 'points'>): Grounds
+}
+
+export interface ParquetSurfaceDescription extends SurfaceDescription {
+  block(x: number, z: number): { along: boolean; i: number; j: number }
+}
+
+export function registerSurface<T extends SurfaceDescription>(surface: T): T
+export function getSurface(name: 'cartTrack'): CartTrackSurfaceDescription
+export function getSurface(name: 'parquet'): ParquetSurfaceDescription
+export function getSurface(name: string): SurfaceDescription
+export function surfaceNames(): string[]
+
+export interface SurfaceLayerDefinition {
+  surface: string | SurfaceDescription
+  mask?: ScalarFunction
+  angle?: number
+  scale?: number
+  /** Three.js colour or three linear multipliers, which may exceed 1. */
+  tint?: SurfaceTint
+}
+export type SurfaceLayerStart = string | SurfaceLayerDefinition
+export type SurfaceLayerOverlay = SurfaceLayerDefinition & { mask: ScalarFunction }
+export type SurfaceLayers =
+  | readonly [SurfaceLayerStart]
+  | readonly [SurfaceLayerStart, SurfaceLayerOverlay]
+  | readonly [SurfaceLayerStart, SurfaceLayerOverlay, SurfaceLayerOverlay]
+  | readonly [SurfaceLayerStart, SurfaceLayerOverlay, SurfaceLayerOverlay, SurfaceLayerOverlay]
+
+export interface ResolvedSurfaceLayer {
+  surface: SurfaceDescription
+  mask: ScalarFunction | null
+  tint: number[] | null
+  angle: number
+  scale: number
+  cos: number
+  sin: number
+}
+
+export interface WheelTrack {
+  points: readonly XZPoint[]
+  width?: number
+  gauge?: number
+  strength?: number
+}
+
+export interface SurfaceSample {
+  height: number
+  normal: GroundNormal
+  name: string
+  kind: string
+  material: string
+  hard: boolean
+  depth: number
+  wet: number
+}
+
+export const growthModes: readonly ['carpet', 'joints', 'dry', 'lava', 'mint', 'gold', 'rust', 'round', 'cups', 'film']
+export type GrowthMode = typeof growthModes[number]
+
+export type GroundWeather = Partial<Record<'moisture' | 'shade' | 'age' | 'slope' | 'drainage' | 'wear' | 'leafPressure', FieldValue>
+  & Record<'moss' | 'weeds' | 'litter' | 'soil' | 'sand' | 'mud' | 'ice' | 'snow' | 'frost' | 'puddles' | 'algae', number>
+  & { growth: GrowthMode }
+  & { edge: SignedDistance, wind: XZPoint, seed:number, litterBed: FieldValue, litterMix: readonly [needles:number,twigs:number,bark:number,leaves:number] }>
+export interface SurfaceShadingOptions {
+  weather?: GroundWeather
+  layers: SurfaceLayers
+  size?: XZSize
+  centre?: XZPoint
+  textures?: GroundTextures
+  looseness?: FieldValue
+  damp?: FieldValue
+  wear?: FieldValue
+  dust?: FieldValue
+  patches?: number
+  drops?: number
+  contacts?: readonly ContactInput[]
+  tracks?: readonly WheelTrack[] | null
+  cover?: GroundCover | null
+  wetness?: number
+  tint?: ColorRepresentation
+  sun?: Vector3
+  quality?: QualityLevel
+}
+
+export type Outcrop = {kind:'root', points:readonly XZPoint[],radius:number} | {kind:'stone', centre:XZPoint,radius:number}
+export interface CreateSurfacesOptions extends SurfaceShadingOptions {
+  imprints?: boolean | (Pick<import("./height.js").GroundBakeOptions, "puddles" | "samples"> & {
+    meadow?: boolean
+    /** Share of chopped stems retained on rammed earth, from 0 to 1. */
+    stubble?: FieldValue
+    overview?: boolean
+  })
+  outcrops?:readonly Outcrop[]
+  grounds?: Grounds
+  cell?: number
+}
+
+export interface SurfaceMaterialOptions extends SurfaceShadingOptions {
+  height?: ScalarFunction
+  upOnly?: boolean
+  state?: boolean
+  material?: MeshStandardMaterial
+}
+
+export interface FieldMap {
+  texture: DataTexture
+  fill(channel: number, field: ScalarFunction): void
+  sample(x: number, z: number, channel: number): number
+  get(x: number, z: number, channel: number): number
+}
+
+export interface SurfaceMaterial {
+  material: MeshStandardMaterial
+  uniforms: GroundUniforms
+  layers: ResolvedSurfaceLayer[]
+  info: FieldMap
+  mask: FieldMap | null
+  track: FieldMap | null
+  climate?: FieldMap
+  deposit?: FieldMap
+  readonly quality: QualityLevel
+  setCover(cover: GroundCover | null): void
+  setContacts(contacts: readonly ContactInput[]): void
+  setQuality(quality: QualityLevel): void
+  setWetness(value: number): void
+  setWear(value: number): void
+  setSun(direction: Vector3): void
+  dispose(): void
+}
+
+export interface SurfacesGround {
+  readonly grid?: import("./height.js").GroundGrid
+  group: Group
+  mesh: Mesh
+  uniforms: GroundUniforms
+  layers: ResolvedSurfaceLayer[]
+  readonly quality: QualityLevel
+  /** Height of the blended ground, or null outside the extent. */
+  at(x: number, z: number): number | null
+  /** Surface and footing information, or null outside the extent. */
+  surfaceAt<T extends object = {}>(x: number, z: number, out?: T): (T & SurfaceSample) | null
+  setQuality(quality: QualityLevel): void
+  setWetness(value: number): void
+  setWear(value: number): void
+  setSun(direction: Vector3): void
+  setContacts(contacts: readonly ContactInput[]): void
+  setCover(cover: GroundCover | null): void
+  update(camera: Camera, seconds?: number): void
+  dispose(): void
+}
+
+/** Builds a ground mesh from one to four registered surface layers. */
+export function createSurfaces(options: CreateSurfacesOptions): SurfacesGround
+
+/** Applies GroundsJS surface shading to an existing standard material. */
+export function createSurfaceMaterial(options: SurfaceMaterialOptions): SurfaceMaterial
+
+export interface BakeContactsOptions {
+  size: XZSize
+  centre?: XZPoint
+  level?: number
+  below?: number
+  above?: number
+  reach?: number
+  texel?: number
+}
+
+/** Bakes model footprints once into a soft contact shade field. Requires WebGLRenderer readback. */
+export function bakeContacts(renderer: WebGLRenderer, objects: readonly Object3D[], options: BakeContactsOptions): BakedContacts
+
+export interface PloughMaterialOptions {
+  bearing?: number
+  width?: number
+  centre?: XZPoint
+  ploughed?: (index: number) => boolean
+  spacing?: number
+  depth?: number
+  balk?: number
+  soil?: readonly [dark: LinearRgb, light: LinearRgb]
+  near?: number
+  far?: number
+  amount?: number
+  mask?: ScalarFunction
+}
+
+/** Adds distant ploughed strips to a standard material and returns that same material. */
+export function ploughMaterial(material: MeshStandardMaterial, options?: PloughMaterialOptions): MeshStandardMaterial
+
+export type SplashSource = readonly [x: number, z: number, reach?: number]
+
+export interface SplashOptions {
+  wind?: readonly [x: number, z: number]
+  reach?: number
+}
+
+/** Returns a dampness field for one or more fountain sources. */
+export function splash(sources: readonly SplashSource[], options?: SplashOptions): ScalarFunction
+
+/** Loads the gravel, gravel normal and lawn maps used by createGround. */
+export function loadTextures(base?: string | URL, anisotropy?: number): Promise<GroundTextures>
+
+/** A signed distance for a polygon on XZ; negative values are inside. */
+export function polygon(points: readonly XZPoint[]): SignedDistance
+/** A signed distance for a rotated ellipse on XZ; negative values are inside. */
+export function ellipse(cx: number, cz: number, a: number, b: number, turn?: number): SignedDistance
+/** A signed distance for a constant-width polyline corridor. */
+export function corridor(points: readonly XZPoint[], width: number): SignedDistance
+/** The union of signed-distance shapes. */
+export function union(...shapes: SignedDistance[]): SignedDistance
+/** Converts a signed distance into a soft mask from 0 to 1. */
+export function maskOf(shape: SignedDistance, soft?: number): ScalarFunction
+
+export {
+  buildPath,
+  createDrainCut,
+  drainAlongRoad,
+  layRoad,
+  pathKinds,
+  roadOnBridge
+} from './paths/index.js'
+
+export * from './reactive/index.js'
+
+export interface TransitionSample { distance:number, nx:number, nz:number, cover:number }
+export interface TransitionMask extends ScalarFunction {
+  distance: SignedDistance
+  cut: ScalarFunction
+  sample(x:number,z:number,out?:Partial<TransitionSample>):TransitionSample
+}
+export function transition(shape:SignedDistance, options?:Partial<Record<'width'|'ragged'|'spill'|'lip'|'erosion'|'seed',number>>):TransitionMask
+export type FieldWay = 'tractorTrack' | 'rutPools' | 'fieldRoad' | 'leafMud' | 'meadowTrack' | 'fieldPanels'
+export const groundPresets: Readonly<Record<FieldWay|'campGround'|'abandonedSlabRoad'|'gardenPath'|'rainyCobbles'|'autumnTrack'|'dryLake'|'lavaHeath'|'vineyardTrack', CreateSurfacesOptions>>
+
+export interface CampOptions extends CreateGroundsOptions {
+  masks?:Partial<Record<'burn'|'ash'|'mud'|'straw'|'chips',FieldValue>>
+  burns?: readonly {position:XZPoint, radius:number}[]
+}
+export interface CampSurface extends CreateSurfacesOptions {
+  grounds:import('./height.js').SampledGrounds
+  bake(options?:import('./height.js').GroundBakeOptions):import('./height.js').GroundGrid
+}
+export function campGround(options?:CampOptions):CampSurface
+
+export function createGroundDepth(ground: SurfacesGround, options?: { quality?: 'low' | 'medium' | 'high' }): {
+  setEnabled(enabled: boolean): void
+  invalidate(): void
+  prepare(renderer: WebGLRenderer): void
+  update(renderer: WebGLRenderer, camera: Camera): number
+  dispose(): void
+}
+
+export type LitterBed = 'drift' | 'autumn' | 'mulch' | 'needles' | 'verge' | 'wall' | 'roots' | 'ivy' | 'crossing'
+
+export interface CreateLitterOptions extends Omit<CreateSurfacesOptions, 'layers'> {
+  layers?: SurfaceLayers
+  bedType?: LitterBed
+  seed?: number
+  /** Candidates per square metre at high quality, before settling. */
+  density?: number
+  /** Drift orientation in radians. */
+  wind?: number
+  /** Fraction pressed down at the destination, clamped to [0, 1]. */
+  pressure?: (x: number, z: number) => number
+  /** Local accumulation weight before pressure. */
+  deposit?: (x: number, z: number) => number
+  /** Source region before transport in world metres. */
+  sourceBounds?: readonly [minX: number, minZ: number, maxX: number, maxZ: number]
+  /** Local displacement in metres for the whole deposition event. */
+  transport?: (x: number, z: number) => readonly [dx: number, dz: number]
+}
+
+/** Settle procedural litter over a surface and retain its footing queries. */
+export function createLitter(options?: CreateLitterOptions): SurfacesGround
+
+export interface WaySample {
+  height: number
+  wear: number
+  wet: number
+  growth: number
+  litter: number
+}
+export interface WayLine {
+  /** Ordered [x, z] positions in metres. */
+  points: readonly (readonly [number, number])[]
+  width?: number
+  /** Wheel spacing in metres, less than width. Zero for foot traffic. */
+  gauge?: number
+  /** Traffic intensity from zero to one. */
+  use?: number
+  ditch?: number
+  hollow?: number
+}
+export interface WaysOptions {
+  lines: readonly WayLine[]
+  terrain?: (x: number, z: number) => number
+  shade?: (x: number, z: number) => number
+  season?: 'spring' | 'summer' | 'autumn' | 'winter'
+}
+export interface WayProfile {
+  sample(x: number, z: number, out?: Partial<WaySample>): WaySample
+  height(x: number, z: number): number
+  mask(x: number, z: number): number
+  damp(x: number, z: number): number
+}
+export declare function createWays(options: WaysOptions): WayProfile
+
+export type StonePattern = 'fan' | 'segment' | 'river' | 'lanes' | 'rows' | 'yellow' | 'walk' | 'crazy'
+export function createStoneField(options?: Omit<CreateSurfacesOptions, 'layers' | 'centre' | 'imprints' | 'outcrops'> & {pattern?: StonePattern}): SurfacesGround

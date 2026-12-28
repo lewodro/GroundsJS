@@ -1,0 +1,14 @@
+node_modules/
+output/
+site/
+promo/*.mp4
+GroundsJS.wav
+dist/
+test-results/
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
