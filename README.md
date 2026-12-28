@@ -17,7 +17,7 @@
   <a href="https://maxliebscher.github.io/GroundsJS/examples/launch.html?drive">Drive the ball</a> ·
   <a href="https://maxliebscher.github.io/GroundsJS/examples/library.html">Surface library</a> ·
   <a href="#gallery">Gallery</a> · <a href="#quick-start">Quick start</a> ·
-  <a href="docs/API.md">API</a> · <a href="#limits">Limits</a> · <a href="#licence">Apache 2.0</a>
+  <a href="docs/API.md">API</a> · <a href="#webgpu">WebGPU</a> · <a href="#limits">Limits</a> · <a href="#licence">Apache 2.0</a>
 </p>
 
 ## Drive the ball
@@ -64,7 +64,7 @@ Open the [GroundsJS launch film](http://127.0.0.1:4720/examples/launch.html) or 
 
 To prepare the demo site, run `npm run thumbnails` with Playwright Chromium installed, then `npm run site`. The library loads the small WebP previews from `examples/library-thumbnails/` and renders any missing ones live.
 
-For a separate Three.js project, install the checkout by path with `npm install ../GroundsJS`. Use a compatible Three.js peer (`>=0.185.1 <0.189`) and `WebGLRenderer`. The examples below assume a scene, a camera and a unit vector pointing toward the sun.
+For a separate Three.js project, install the checkout by path with `npm install ../GroundsJS`. Use a compatible Three.js peer (`>=0.185.1 <0.189`). The examples below use `WebGLRenderer` and assume a scene, a camera and a unit vector pointing toward the sun. For `WebGPURenderer`, see [WebGPU](#webgpu).
 
 ```js
 import { corridor, createGround, createGrounds, loadTextures } from 'groundsjs'
@@ -98,6 +98,78 @@ const court = createSurfaces({
 })
 const step = court.surfaceAt(0, 0) // { height, normal, kind: 'stone', wet, ... }
 ```
+
+## WebGPU
+
+Import from `groundsjs/nodes` when using [WebGPURenderer](https://threejs.org/docs/pages/WebGPURenderer.html). The same entry works with its WebGL2 backend. The main entry and the existing subpaths keep their original WebGL materials and do not import the node implementation.
+
+```js
+import { WebGPURenderer } from 'three/webgpu'
+import { createSurfaces, loadTextures } from 'groundsjs/nodes'
+
+const renderer = new WebGPURenderer({ canvas }) // Add forceWebGL: true to select WebGL2
+await renderer.init()
+const ground = createSurfaces({
+  layers: ['gravel', { surface: 'lawn', mask: x => Math.max(0, Math.min(1, x + 0.5)) }],
+  textures: await loadTextures(),
+  size: [8, 8],
+  quality: 'high'
+})
+scene.add(ground.group)
+ground.update(camera, seconds)
+await renderer.compileAsync(scene, camera) // Once before showing the scene
+renderer.render(scene, camera)
+```
+
+The corrected node entry passed **250 of 250 image comparisons** on an RTX 3080 Laptop with Chrome 159 and Three r187. On a 0–255 scale, WebGPU’s highest RGB mean absolute errors were 2.466 for ash stripes and 1.926 for volcanic rock. The next highest was 0.782. WebGL2 nodes peaked at 0.070. See the [shader inventory and verified results](docs/NODES.md#parity-notes).
+
+The node entry remains **experimental** because hardware validation covers one GPU, browser and Three.js revision. “Compared” covers the default catalogue scenes. Other options also have offline shader tests.
+
+| Feature | WebGPU | WebGL2 via WebGPURenderer | Notes |
+| --- | --- | --- | --- |
+| `createSurfaces`, `createGround` | Compared | Compared | All 58 grounds, 14 presets, layer masks and dressing |
+| `createSurfaceMaterial` | Built | Built | Offline tests cover custom geometry and standard material hosts |
+| Height, parallax and `createGroundDepth` | Compared | Compared | Regular meshes only for depth. Await `depth.prepare(renderer)` before updating, or [precompile the visible ground](docs/NODES.md#compilation) with `{ scene, camera }`. Logarithmic depth is unsupported |
+| Wetness, wear, weather, cover and `ploughMaterial` | Compared | Compared | Use the returned material. A plain standard host is copied. A standard node host is retained |
+| `bakeContacts` | Compared | Compared | Returns a promise. Await it before passing the result to `setContacts` |
+| Paving, stone fields and paths | Compared | Compared | Four paving kinds, eight stone patterns and ten path builders |
+| Baked impressions and reactive tracks | Compared | Compared | Snow, mud, sand and wet sand. A changed packed bed uploads once in full per draw cycle |
+| Litter, moss, lichen and algae | Compared | Compared | Nine litter beds and ten growth modes |
+| `createFlow` and `createFlowView` | Compared | Compared | Import both from `groundsjs/nodes`. The view requires filterable 32-bit float textures and float render targets |
+| Custom GLSL | Limited | Limited | Only the constructs used by GroundsJS are translated. Unsupported statements fail at material build time |
+
+### Compare the renderers
+
+With `npm run dev` running, open the [local comparison page](http://127.0.0.1:4720/examples/compare-nodes/). Change the ground, backend, quality, camera or shadows to draw a new pair. Both sides use the same camera pose, light and simulation time. The difference toggle amplifies RGB errors fourfold for inspection.
+
+From a checkout with Chrome or Playwright Chromium installed, run the complete measurement on a machine with WebGPU enabled.
+
+```sh
+npm run compare:nodes
+```
+
+The command starts its own loopback server and a visible browser. It saves both PNGs and `report.json` under `output/nodes/` and exits nonzero for missing pairs, errors or exceeded [limits](docs/NODES.md#measurement). The default mean absolute error limit is 1 sRGB level out of 255, with two documented WebGPU exceptions for grain tint. An explicit `--max-mae` applies to every selected case.
+
+```sh
+npm run compare:nodes -- --backend webgl --filter terrain-relief,growth-round --max-mae 1
+npm run perf:nodes
+```
+
+The [performance run](docs/NODES.md#performance) measures sustained throughput at 1920 × 1080 across five scenes, an empty baseline and a heavy scene. It alternates renderer order and reports CPU submission, optional GPU timers, compilation and resource counts after disposal separately. If doubling the heavy scene’s pixel count fails to increase the median time, the command marks the comparison invalid and exits nonzero. Reports go to `output/nodes-perf/`.
+
+Median milliseconds per frame at 1920 × 1080 on the same RTX 3080 Laptop, Chrome 159 and Three r187. Other programs were running on the machine.
+
+| Scene | Classic WebGL2 | Nodes, WebGPU | Nodes, WebGL2 |
+|---|---:|---:|---:|
+| Empty | 0.00 | 0.27 | 0.03 |
+| Gravel surface | 0.67 | 0.85 | 0.75 |
+| Tractor track | 1.03 | 1.20 | 1.09 |
+| Terrain relief | 1.40 | 1.78 | 1.50 |
+| Trodden snow | 0.20 | 0.39 | 0.25 |
+| Water channel | 0.51 | 0.70 | 0.56 |
+| Heavy scene with shadows | 1.20 | 1.48 | 1.30 |
+
+The empty WebGPU frame already costs 0.27 ms, so the grounds themselves cost about the same on both renderers. The first compilation takes longer with nodes, about 0.2 to 1.1 seconds per ground in this run. Prepare grounds before showing them.
 
 ## API
 
@@ -172,7 +244,7 @@ track.sample(1, 0, sample) // Reuse for height, wear, wet, growth and litter.
 
 ## Limits
 
-- `WebGLRenderer` only. The materials use GLSL and do not run on `WebGPURenderer`.
+- Use the main entry with `WebGLRenderer` and [the node entry](#webgpu) with `WebGPURenderer`. Keep each ground and its renderer on the same path.
 - Static sites are intended for up to about 40 × 40 m per ground. The surface mesh and the stones are built up front. Blades are built as the camera approaches.
 - The reactive field follows a player or camera. A fixed-size cache retains recently visited tracks just outside the detailed area. Long trips, teleports and cache pressure can retire them. Use a local coordinate system for large worlds.
 - Blades and stones receive shadows but do not cast them.

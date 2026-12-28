@@ -1,0 +1,70 @@
+// GroundsJS, https://github.com/maxliebscher/GroundsJS
+// SPDX-FileCopyrightText: 2026 Max Liebscher
+// SPDX-License-Identifier: Apache-2.0
+// Modified to type optional precompilation of visible relief.
+import type { BufferGeometry, Camera, Mesh, MeshStandardMaterial, Object3D, Scene } from 'three'
+import type { MeshStandardNodeMaterial, NodeMaterial, WebGPURenderer } from 'three/webgpu'
+import type * as GL from '../index.js'
+import type * as FlowAPI from '../flow/index.js'
+import type { CarriagewayPathPlan, PathBuildResult, LayRoadOptions as BaseLayRoadOptions } from '../paths/index.js'
+
+export type * from '../index.js'
+export type * from '../flow/index.js'
+export { createFlow } from '../flow/index.js'
+export function createFlowView(flow: FlowAPI.Flow, renderer: WebGPURenderer, side?: number): ReturnType<typeof FlowAPI.createFlowView>
+export { getSurface, registerSurface, surfaceNames, loadTextures, QUALITY } from '../index.js'
+export { createGrounds, ellipse, polygon, corridor, union, maskOf, transition, splash, createWays } from '../index.js'
+export { pavingKinds, buildPath, pathKinds, roadOnBridge, createDrainCut, drainAlongRoad } from '../index.js'
+export { createDeformation, groundPresets, campGround, growthModes } from '../index.js'
+
+export interface Ground extends Omit<GL.Ground, 'mesh'> {
+  mesh: Mesh<BufferGeometry, MeshStandardNodeMaterial>
+}
+export interface SurfacesGround extends Omit<GL.SurfacesGround, 'mesh'> {
+  mesh: Mesh<BufferGeometry, MeshStandardNodeMaterial>
+}
+export interface SurfaceMaterial extends Omit<GL.SurfaceMaterial, 'material'> {
+  material: MeshStandardNodeMaterial
+}
+export interface CreateSurfacesOptions extends GL.CreateSurfacesOptions {
+  material?: MeshStandardMaterial | MeshStandardNodeMaterial
+}
+export interface CreateLitterOptions extends GL.CreateLitterOptions {
+  material?: MeshStandardMaterial | MeshStandardNodeMaterial
+}
+export interface SurfaceMaterialOptions extends Omit<GL.SurfaceMaterialOptions, 'material'> {
+  material?: MeshStandardMaterial | MeshStandardNodeMaterial
+}
+
+export function createSurfaces(options: CreateSurfacesOptions): SurfacesGround
+export function createGround(options: GL.CreateGroundOptions): Ground
+export interface ReactiveGround extends Omit<GL.ReactiveGround, 'mesh'> {
+  mesh: Mesh<BufferGeometry, NodeMaterial>
+}
+export function createReactiveGround(options?: GL.ReactiveGroundOptions): ReactiveGround
+export function createLitter(options?: CreateLitterOptions): SurfacesGround
+export function createStoneField(options?: NonNullable<Parameters<typeof GL.createStoneField>[0]> & Pick<CreateSurfacesOptions, 'material'>): SurfacesGround
+export interface CreatePavingOptions extends Omit<GL.CreatePavingOptions, 'material'> {
+  material?: MeshStandardMaterial | MeshStandardNodeMaterial
+}
+export interface Paving extends Omit<GL.Paving, 'material'> {
+  material: MeshStandardNodeMaterial
+}
+export interface LayRoadOptions extends Omit<BaseLayRoadOptions, 'material'> {
+  material?: MeshStandardMaterial | MeshStandardNodeMaterial
+}
+export function createPaving(options: CreatePavingOptions): Paving
+export function createPavingMaterial(options?: GL.CreatePavingMaterialOptions): MeshStandardNodeMaterial
+export function layRoad(path: PathBuildResult<CarriagewayPathPlan>, options?: LayRoadOptions): Paving
+export function createSurfaceMaterial(options: SurfaceMaterialOptions): SurfaceMaterial
+export function ploughMaterial(material: MeshStandardMaterial | MeshStandardNodeMaterial, options?: GL.PloughMaterialOptions): MeshStandardNodeMaterial
+export function bakeContacts(renderer: WebGPURenderer, objects: readonly Object3D[], options: GL.BakeContactsOptions): Promise<GL.BakedContacts>
+
+export function createGroundDepth(ground: SurfacesGround, options?: { quality?: GL.QualityLevel }): {
+  setEnabled(on: boolean): void
+  invalidate(): void
+  /** Supply the destination view to populate pages and compile the ground before adding its group. */
+  prepare(renderer: WebGPURenderer, view?: { scene: Scene, camera: Camera }): Promise<void>
+  update(renderer: WebGPURenderer, camera: Camera): number
+  dispose(): void
+}
