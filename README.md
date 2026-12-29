@@ -85,7 +85,6 @@ ground.update(camera, seconds)
 ball.position.y = (ground.at(ball.position.x, ball.position.z) ?? 0) + radius
 ```
 
-<!-- Updated the texture setup for bundles and CDNs. -->
 Vite and webpack 5 resolve the three WebP maps from the package. With an older Vite setup, a custom cache or hoisted dependencies can move the maps away from the optimized module. If the dev server misses them, add `optimizeDeps: { exclude: ['groundsjs'] }` so Vite serves the package's plain modules. For Rollup, use `nodeResolve()` from `@rollup/plugin-node-resolve` and `importMetaAssets()` from `@web/rollup-plugin-import-meta-assets` in the plugins list.
 
 With esbuild, enable file imports for bundled maps. Serve the emitted files alongside the JavaScript or set `--public-path` to their URL.
@@ -94,16 +93,11 @@ With esbuild, enable file imports for bundled maps. Serve the emitted files alon
 npx esbuild main.js --bundle --format=esm --conditions=grounds-assets --loader:.webp=file --outdir=dist
 ```
 
-A plain import map can point to the package's `src/index.js` or `src/nodes/index.js` with `textures/` next to `src/`. Bundling CDNs move the JavaScript away from its maps. With esm.sh or jsDelivr `+esm`, pass the public texture directory to `loadTextures(baseUrl)`.
+A plain import map can point to the package's `src/index.js` or `src/nodes/index.js` with `textures/` next to `src/`. Bundling CDNs move the JavaScript away from its maps. With esm.sh, pass the public texture directory to `loadTextures(baseUrl)`.
 
 ```js
-import { loadTextures } from 'https://esm.sh/groundsjs@0.3.0'
-const textures = await loadTextures('https://cdn.jsdelivr.net/npm/groundsjs@0.3.0/textures')
-```
-
-```js
-import { loadTextures } from 'https://cdn.jsdelivr.net/npm/groundsjs@0.3.0/+esm'
-const textures = await loadTextures('https://cdn.jsdelivr.net/npm/groundsjs@0.3.0/textures')
+import { loadTextures } from 'https://esm.sh/gh/maxliebscher/GroundsJS@main'
+const textures = await loadTextures('https://cdn.jsdelivr.net/gh/maxliebscher/GroundsJS@main/textures')
 ```
 
 For self-hosted maps, put `gravel.webp`, `gravel-normal.webp` and `lawn.webp` in one directory. Both `loadTextures('/assets/grounds')` and `loadTextures('/assets/grounds/')` work. No special bundler condition is needed for an explicit directory.
@@ -144,9 +138,9 @@ await renderer.compileAsync(scene, camera) // Once before showing the scene
 renderer.render(scene, camera)
 ```
 
-The run for the first WebGPU release passed **250 of 250 image comparisons** on an RTX 3080 Laptop with Chrome 159 and Three r187. On a 0–255 scale, WebGPU’s highest RGB mean absolute errors were 2.466 for ash stripes and 1.926 for volcanic rock. The next highest was 0.782. WebGL2 nodes peaked at 0.070. These results predate the current shading, placement and texture changes. Hardware image checks for those changes are pending. See the [shader inventory and measurements](docs/NODES.md#parity-notes).
+The current version passed **500 of 500 image comparisons** in close and plan views on an RTX 3080 Laptop with Chrome 159 and Three r187. On a 0–255 scale, the highest RGB mean absolute error was 2.732 with WebGPU and 0.072 with WebGL2 nodes. See the [shader inventory and measurements](docs/NODES.md#parity-notes).
 
-The node entry remains **experimental** because hardware validation covers one GPU, browser and Three.js revision. “Compared” refers to the default catalogue scenes in that run. Other options also have offline shader tests.
+The node entry remains **experimental** because hardware validation covers one GPU, browser and Three.js revision. “Compared” refers to the default catalogue scenes in that comparison. Other options also have offline shader tests.
 
 | Feature | WebGPU | WebGL2 via WebGPURenderer | Notes |
 | --- | --- | --- | --- |

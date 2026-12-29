@@ -150,12 +150,12 @@ async function verify(dir) {
     for (const path of [base, base.href + '/']) (await cdn.loadTextures(path)).dispose()
 
     // Give the packed module each CDN location without contacting a CDN.
-    const textureBase = 'https://cdn.jsdelivr.net/npm/groundsjs@' + config.version + '/textures'
+    const textureBase = 'https://cdn.jsdelivr.net/gh/maxliebscher/GroundsJS@main/textures'
     const expected = ['gravel', 'gravel-normal', 'lawn'].map(name => textureBase + '/' + name + '.webp')
     const requests = []
     three.TextureLoader.prototype.loadAsync = async url => { requests.push(url); return new three.Texture() }
     for (const [label, url] of [
-      ['esm-sh', 'https://esm.sh/groundsjs@' + config.version + '/es2022/groundsjs.mjs'],
+      ['esm-sh', 'https://esm.sh/gh/maxliebscher/GroundsJS@main/es2022/groundsjs.mjs'],
       ['jsdelivr', textureBase.replace('/textures', '/+esm')],
       ['plain', textureBase.replace('/textures', '/src/texture-urls.js')],
     ]) {

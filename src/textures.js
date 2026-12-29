@@ -53,7 +53,7 @@ export async function loadMaps(base, anisotropy = 8, defaults) {
   } catch (cause) {
     if (dir !== null) throw cause
     throw new Error("GroundsJS could not load its WebP maps. Use loadTextures(baseUrl) with the texture directory. " +
-      "For example, await loadTextures('https://cdn.jsdelivr.net/npm/groundsjs@0.3.0/textures')", { cause })
+      "For example, await loadTextures('https://cdn.jsdelivr.net/gh/maxliebscher/GroundsJS@main/textures')", { cause })
   }
   const [gravel, gravelNormal, lawn] = maps
   for (const t of [gravel, gravelNormal, lawn]) { t.wrapS = t.wrapT = RepeatWrapping; t.anisotropy = anisotropy }

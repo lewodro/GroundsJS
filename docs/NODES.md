@@ -86,12 +86,12 @@ The CPU solvers, height queries, mesh builders, generated textures, layer bakes,
 
 ## Parity notes
 
-The image comparison for the first WebGPU release on an RTX 3080 Laptop with Chrome 159 and Three r187 passed all 250 pairs with no failures. Both backends covered all 125 scenes. The images also matched on visual inspection. These results cover the default comparison settings and predate the field, lighting, litter, colour and placement changes and the graph optimization described under [compilation](#compilation). Hardware comparisons for the current shaders are pending.
+The image comparison on an RTX 3080 Laptop with Chrome 159 and Three r187 passed all 500 pairs with no failures. Both backends covered all 125 scenes in a close view at high quality and a plan view at medium quality. These results cover the default comparison settings.
 
 | Node backend | Highest mean absolute RGB error, in sRGB levels out of 255 |
 | --- | --- |
-| WebGPU | 2.466 for `surface-ashStripes`, 1.926 for `surface-volcanic`, then 0.782 for `preset-lavaHeath` |
-| WebGL2 | 0.070 for `growth-cups` |
+| WebGPU | 2.732 (ash stripes) |
+| WebGL2 | 0.072 (growth cups) |
 
 The node entry remains **experimental** because hardware validation covers one GPU, browser and Three.js revision.
 
