@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Changed loose litter to select its blade shader explicitly.
 import { grain } from './grain.js'
 import { roots } from './roots.js'
 import { Color, DoubleSide, InstancedMesh, LOD, Matrix4, MeshStandardMaterial, Vector3 } from 'three'
@@ -42,7 +43,8 @@ export function createLitter({bedType='autumn',seed=42,density=160,wind=0,pressu
   const slabDrift=bedType==='autumn' && layers.length===1 && (layers[0]?.surface??layers[0])==='slabs'
   const ground=createSurfaces({layers,weather:forest?null:undefined,size,centre,...surfaceOptions})
   const material=new MeshStandardMaterial({vertexColors:true,side:DoubleSide})
-  material.onBeforeCompile=grain
+  // The renderer passes itself as the second argument. These meshes use blade.
+  material.onBeforeCompile=shader=>grain(shader,false)
   const rootSeed=seed
   const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
   const [width,depth]=size, x0=centre[0]-width/2,z0=centre[1]-depth/2
@@ -322,7 +324,8 @@ export function createLitter({bedType='autumn',seed=42,density=160,wind=0,pressu
   // Share the contact channel with scene props, including later replacements.
   const contact={shade(x,z){
     const u=Math.floor((x-x0)*64), v=Math.floor((z-z0)*64)
-    const h=heights[v*stride+u] || 0
+    if(u<0||u>=stride||v<0||v*stride>=heights.length) return 0
+    const h=heights[v*stride+u]
     return .78*h/(.004+h)
   }}
   const {setContacts}=ground

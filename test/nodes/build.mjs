@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Added an optional fog node for raw height tests.
 // Exercise Three's real code generators in Node. No canvas context, driver,
 // device request, render loop or browser is needed for either backend.
 import {
@@ -30,7 +31,7 @@ export function maps() {
   return { gravel: tile(), gravelNormal: tile(), lawn: tile() }
 }
 
-export function build(mesh, backend = 'webgpu', target = null, shadows = false) {
+export function build(mesh, backend = 'webgpu', target = null, shadows = false, fog = null) {
   const gl = backend === 'webgl'
   const renderer = new WebGPURenderer({ canvas: { width: 96, height: 96 }, forceWebGL: gl })
   renderer.hasFeature = name => name === 'float32-filterable'
@@ -43,6 +44,7 @@ export function build(mesh, backend = 'webgpu', target = null, shadows = false) 
   const builder = new Builder(mesh, renderer)
   builder.camera = new PerspectiveCamera(45, 1, 0.1, 100)
   builder.scene = new Scene()
+  builder.fogNode = fog
   const sun = new DirectionalLight()
   sun.castShadow = renderer.shadowMap.enabled = shadows
   builder.lightsNode = lights([new HemisphereLight(), sun])

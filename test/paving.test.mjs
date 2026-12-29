@@ -1,11 +1,36 @@
+// Added paving export and group placement checks.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { MeshStandardMaterial, PerspectiveCamera, Vector3 } from 'three'
+import { Group, MeshStandardMaterial, PerspectiveCamera, ShaderLib, Vector3 } from 'three'
 import { createPaving, createPavingMaterial, pavingKinds } from '../src/index.js'
+import * as standalone from 'groundsjs/paving'
+
+test('the standalone paving entry exposes only the public factories and kinds', () => {
+  assert.deepEqual(Object.keys(standalone), ['createPaving', 'createPavingMaterial', 'pavingKinds'])
+})
 
 const material = new MeshStandardMaterial(), street = { line: [[0, 0], [10, 0]], band: [-2, 2], material }
 const spots = p => p.stones.map(s => new Vector3().setFromMatrixPosition(s.matrix))
 const sizes = s => { const e = s.matrix.elements; return [Math.hypot(e[0], e[1], e[2]), Math.hypot(e[8], e[9], e[10])] }
+
+test('a moving parent carries paving detail and its camera together', () => {
+  const p = createPaving({ line: [[0, 0], [1, 1]] })
+  const camera = new PerspectiveCamera(), rig = new Group()
+  rig.add(p.group, camera)
+  rig.position.set(1e4, 0, -1e4)
+  rig.rotation.y = Math.PI / 2
+  try {
+    p.update(camera)
+    assert.ok(p.group.children[0].visible)
+    const shader = { ...ShaderLib.standard, uniforms: {} }
+    p.material.onBeforeCompile(shader)
+    assert.ok(shader.vertexShader.includes('vPave = pavePoint.xyz;'))
+    assert.ok(shader.fragmentShader.includes('mat3(modelViewMatrix)'))
+    const host = createPavingMaterial()
+    assert.notEqual(p.material.customProgramCacheKey(), host.customProgramCacheKey())
+    host.dispose()
+  } finally { p.dispose() }
+})
 
 test('Stones fill the band without overlap', () => {
   for (const kind of Object.keys(pavingKinds)) {

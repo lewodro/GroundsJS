@@ -1,3 +1,4 @@
+// Added tests for map URLs, noise reuse and moving ground.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { corridor, createGrounds, ellipse, polygon } from '../src/index.js'
@@ -5,6 +6,77 @@ import { ragged } from '../src/ground.js'
 import { buildMesh, LAWN_HEIGHT } from '../src/mesh.js'
 import { hash4, stone } from '../src/hash.js'
 import { SITES } from '../examples/sites.js'
+import { Group, PerspectiveCamera, ShaderLib, Texture, TextureLoader, Vector3 } from 'three'
+import { createGround, createPavingMaterial, createSurfaces, loadTextures } from '../src/index.js'
+import { noiseTexture } from '../src/textures.js'
+
+test('repeated materials reuse noise bakes while owning separate pixels and textures', t => {
+  const from = t.mock.method(Float32Array, 'from')
+  function paving() {
+    const material = createPavingMaterial()
+    const shader = { ...ShaderLib.standard, uniforms: {} }
+    material.onBeforeCompile(shader)
+    material.dispose()
+    return shader.uniforms.stoneGrain.value
+  }
+  for (const make of [noiseTexture, () => noiseTexture(128), paving]) {
+    const first = make(), count = from.mock.callCount()
+    const second = make()
+    assert.equal(from.mock.callCount(), count, 'no more random grids for ' + make.name)
+    assert.notEqual(first, second)
+    assert.notEqual(first.image.data.buffer, second.image.data.buffer)
+    assert.deepEqual(first.image.data, second.image.data)
+    first.dispose()
+    second.dispose()
+  }
+})
+
+test('moving and turning the parent preserves grass, detail budgets and the local sun', () => {
+  for (const make of [createGround, createSurfaces]) {
+    const sun = new Vector3(1, 0, 0)
+    const ground = make({ size: [2,2], layers: ['ploughed', { surface: 'lawn', mask: x => +(x > 0) }],
+      lawn: x => -x, textures: {}, weather: {}, sun, cell: .04 })
+    const parent = new Group(), rig = new Group(), camera = new PerspectiveCamera()
+    parent.add(ground.group, rig)
+    rig.add(camera)
+    camera.position.set(.5,.4,.3)
+    const counts = () => {
+      ground.update(camera)
+      const result = []
+      ground.group.traverseVisible(m => {
+        if (m.isMesh) result.push(m.geometry.instanceCount ?? m.count ?? m.geometry.index.count)
+      })
+      return result
+    }
+    try {
+      const before = counts()
+      assert.ok(ground.group.getObjectByName('grounds-blades').children.length)
+      const mesh = ground.mesh.geometry
+      parent.position.set(1e4, 20, -1e4)
+      parent.rotation.y = Math.PI / 2
+      assert.deepEqual(counts(), before)
+      assert.equal(ground.mesh.geometry, mesh)
+      assert.ok(ground.uniforms.gSun.value.distanceTo(new Vector3(0,0,1)) < 1e-10)
+      const shader = { ...ShaderLib.standard, uniforms: {} }
+      ground.group.getObjectByName('grounds-blades').children[0].material.onBeforeCompile(shader)
+      assert.ok(shader.vertexShader.includes('modelViewMatrix*vec4(root.xyz,1.)'))
+      const bed = { ...ShaderLib.standard, uniforms: {} }
+      ground.mesh.material.onBeforeCompile(bed)
+      assert.ok(bed.fragmentShader.includes('mat3(modelViewMatrix)'))
+    } finally { ground.dispose() }
+  }
+})
+
+test('loadTextures accepts a directory with or without a trailing slash', async t => {
+  const load = t.mock.method(TextureLoader.prototype, 'loadAsync', async () => new Texture())
+  for (const base of ['/maps', '/maps/', new URL('https://example.org/maps')]) {
+    const maps = await loadTextures(base, 4)
+    assert.deepEqual(load.mock.calls.slice(-3).map(c => c.arguments[0]),
+      ['gravel', 'gravel-normal', 'lawn'].map(name => String(base).replace(/\/$/, '') + '/' + name + '.webp'))
+    assert.equal(maps.gravelNormal.anisotropy, 4)
+    maps.dispose()
+  }
+})
 
 const base = { size: [6, 6], centre: [0, 0], cell: 0.1, bedHeight: 0.12, holeDepth: 0.5 }
 function areas(g) {

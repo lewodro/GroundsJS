@@ -108,7 +108,7 @@ export function createFlowView(flow, renderer, side) {
     if (failure) throw failure
     for (const mesh of result.group.children) {
       if (mesh.material.isShaderMaterial) {
-        mesh.material = radianceMaterial(mesh.material, displacement, fragment, false, 'world')
+        mesh.material = radianceMaterial(mesh.material, displacement, fragment, false, 'world', 'flowNormal')
       } else {
         mesh.material = nodeMaterial(mesh.material)
         if (mesh.customDepthMaterial)

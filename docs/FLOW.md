@@ -44,7 +44,9 @@ All lengths are metres. The square is centred at world zero. X varies fastest in
 
 Bodies take kind, X, Z, length, radius and optional angle in radians from +X towards +Z. Set `held` and write X, Z and angle before each step for a moving obstacle. Clear it to release. Add returns null at capacity (4096 by default). The optional `onImpact(a,b)` reports fast contact and `onImmersion(body,depth)` reports first half-radius immersion. A host can use those events to trigger sound or spray.
 
-One view per field. WebGL 2 needs EXT_color_buffer_float and OES_texture_float_linear. Without a view the same CPU simulation and queries work headlessly. Keep the output object for repeated probes. Grids, instance buffers, phase fields and scratch vectors are reused. Creating bodies, sources or probes allocates. Three and browser allocations have not been profiled.
+One view per field. The surface uses the first directional light, the first hemisphere light and ambient light. With those lights off, the surface is dark. Move or turn the upright view group at unit scale. The simulation, debris and probes use group coordinates.
+
+WebGL 2 needs EXT_color_buffer_float and OES_texture_float_linear. Without a view the same CPU simulation and queries work headlessly. Keep the output object for repeated probes. Grids, instance buffers, phase fields and scratch vectors are reused. Creating bodies, sources or probes allocates. Three and browser allocations have not been profiled.
 
 ## Channel and contact model
 
@@ -77,7 +79,7 @@ The mesh, floating wood and tracer colour and shadow passes use this same recons
 
 ### Rendering and debris
 
-The render lattice has four subdivisions per solver interval on each axis. An eleven-sample longitudinal filter and displaced rolls round the channel front. Backtraced material coordinates carry displaced folds, pressure wrinkles and three scales of normal detail. Two phases reset half a cycle apart over 1.2 s. The bank material samples wet history to darken exposed soil and flatten grass. GroundsJS sand, rammed earth, loose stones and lawn blades share the gully height function. A side sun casts shadow maps over the banks, wood and flow.
+The display mesh has four subdivisions per render cell, up to 1024 segments per axis. This limit leaves the solver and texture resolutions unchanged. An eleven-sample longitudinal filter and displaced rolls round the channel front. Backtraced material coordinates carry displaced folds, pressure wrinkles and three scales of normal detail. Two phases reset half a cycle apart over 1.2 s. The bank material samples wet history to darken exposed soil and flatten grass. GroundsJS sand, rammed earth, loose stones and lawn blades share the gully height function. A side sun casts shadow maps over the banks, wood and flow.
 
 Large capsules use spatial bins with stable contact order. A jam slows wood and adds pressure head. Contact with trapped wood supports layers up to 68 cm above the flotation height. Twigs test one obstacle per cell and can snag on held trunks for up to 3.32 seconds. Moving or releasing the trunk frees the snag. Small surface clasts follow selected tracers. This approximates stacking and break-through. Crossed branches can overlap, a rapid drag can skip cells and a trunk spanning two banks can bridge the bed. The method does not solve fracture or full 3D rigid-body dynamics.
 

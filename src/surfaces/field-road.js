@@ -164,7 +164,7 @@ const concrete = baked('fieldConcrete', 'Worn field concrete', .004, (x, z) => {
   const depth = -.004 * clamp(gap + etch + .44 * pit * (.45 + wear) + broken * (.19 + .40 * fines))
   return pigment(Math.round(paste * 510) << 16 | Math.round(coat * 255) << 8 | Math.round(wear * 255), 1, depth)
 }, {
-  pitch: .0038,
+  dataMap: true, pitch: .0038,
   swell: (x, z) => .004 * noise(x * 1.5, z * 1.5, 748) - .003 * Math.min(2.2, x * x),
   finish: `
     ${fieldMix}

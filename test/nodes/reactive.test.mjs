@@ -4,9 +4,24 @@
 // Modified to check that the packed near-bed decoder is built once.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { FloatType, RenderTarget } from 'three/webgpu'
+import { vec4 } from 'three/tsl'
 import * as gl from 'groundsjs'
 import * as nodes from 'groundsjs/nodes'
 import { build } from './build.mjs'
+
+test('height readback bypasses fog on a linear float target', () => {
+  const ground = nodes.createReactiveGround({ size: 4, resolution: 128 })
+  const target = new RenderTarget(16, 16, { type: FloatType })
+  try {
+    ground.uniforms.debugView.value = 5
+    for (const backend of ['webgl', 'webgpu']) {
+      const { fragment } = build(ground.mesh, backend, target, false, vec4(0.12345))
+      assert.ok(fragment.includes('0.12345'), 'fog still applies to the colour views')
+      assert.equal(fragment.match(/== 5\b/g)?.length, 2, 'also skip fog on raw coordinates')
+    }
+  } finally { target.dispose(); ground.dispose() }
+})
 
 test('baked soles, wheel beds and water use the original imprint grid', () => {
   const options = {
@@ -20,6 +35,9 @@ test('baked soles, wheel beds and water use the original imprint grid', () => {
     }
     assert.deepEqual(b.mesh.geometry.attributes.position.array, a.mesh.geometry.attributes.position.array)
     const water = b.group.getObjectByName('grounds-water')
+    const shader = { uniforms: {}, vertexShader: '', fragmentShader: '#include <normal_fragment_begin>' }
+    a.group.getObjectByName('grounds-water').material.onBeforeCompile(shader)
+    assert.ok(shader.fragmentShader.includes('mat3(modelViewMatrix)*vec3(wave'), 'imprint ripples must turn with the pool')
     for (const backend of ['webgl', 'webgpu']) {
       assert.match(build(b.mesh, backend).fragment, /groundNormal/)
       assert.match(build(water, backend).fragment, /= indirectSpecular;[\s\S]+1\.65 - /)

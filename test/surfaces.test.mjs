@@ -1,7 +1,64 @@
+// Added tests for field precision, layer frames and repeated queries.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Matrix4, Vector3 } from 'three'
+import { DataUtils, FloatType, HalfFloatType, LinearFilter, Matrix4, NearestFilter, UnsignedByteType, Vector3 } from 'three'
+import { createGround } from '../src/ground.js'
 import { corridor, createGrounds, createSurfaceMaterial, createSurfaces, getSurface, maskOf, polygon, registerSurface, splash, surfaceNames } from '../src/index.js'
+
+test('foot queries reuse the supplied normal for plain, layered and imprinted terrain', t => {
+  for (const options of [{}, { weather: { snow: .4 } }, { imprints: true }]) {
+    const ground = createSurfaces({ ...options, size: [1, 1], cell: .04,
+      grounds: createGrounds({ height: (x, z) => .4*x*x + .1*z }),
+      layers: ['sand', { surface: 'slabs', mask: x => .5 + x, angle: .7, scale: .8 }] })
+    try {
+      const map = ground.layers.map = t.mock.fn(Array.prototype.map)
+      const normal = [0, 0, 0], out = { normal }
+      for (const x of [-.24, 0, .24]) {
+        const hit = ground.surfaceAt(x, .12, out)
+        const copy = ground.surfaceAt(x, .12)
+        assert.equal(hit, out)
+        assert.equal(hit.normal, normal)
+        assert.deepEqual(hit, copy)
+        assert.notEqual(copy.normal, normal)
+      }
+      assert.equal(map.mock.callCount(), 0, 'no per-sample layer arrays')
+    } finally { ground.dispose() }
+  }
+})
+
+test('field uploads keep CPU samples precise and never filter float32', () => {
+  const mask = x => x < 0 ? .12345 : .45678
+  const m = createSurfaceMaterial({
+    size: [.2, .1], layers: ['slabs', { surface: 'sand', mask }], weather: { snow: .5 },
+    tracks: [{ points: [[-1, 0], [300, 0]] }], damp: .79231,
+    caps: Object.assign(() => [.1, 0, 0, .00345], { box: [0, 0, .01, .01] }),
+    cover: { near: 1, far: 3, colour(x, z, out) { out[1] = .41 } },
+  })
+  const ground = createGround({ size: [.2, .2], textures: {}, lawn: () => -2.54, quality: 'low' })
+  try {
+    const tex = key => m.uniforms[key].value
+    for (const key of ['gMap', 'gMask', 'gCover', 'gWeather']) {
+      assert.equal(tex(key).type, UnsignedByteType, key)
+      assert.equal(tex(key).magFilter, LinearFilter)
+    }
+    for (const t of [tex('gCaps'), tex('gDeposit'), ground.uniforms.gMap.value]) {
+      assert.equal(t.type, HalfFloatType)
+      assert.equal(t.minFilter, LinearFilter)
+    }
+    assert.ok(Math.abs(DataUtils.fromHalfFloat(tex('gCaps').image.data[3]) - .00345) < .000003)
+    assert.ok(Math.abs(DataUtils.fromHalfFloat(ground.uniforms.gMap.value.image.data[3]) + 2.54) < .002)
+    assert.equal(tex('gTrack').type, FloatType)
+    assert.equal(tex('gTrack').minFilter, NearestFilter)
+    assert.equal(tex('gTrack').magFilter, NearestFilter)
+    assert.equal(m.mask.sample(0, 0, 0), (Math.fround(mask(-1)) + Math.fround(mask(1))) / 2)
+    assert.equal(m.info.get(0, 0, 1), Math.fround(.79231))
+    const version = tex('gMap').version
+    m.setContacts([{ shade: () => .62171 }])
+    assert.ok(tex('gMap').version > version)
+    assert.equal(m.info.get(0, 0, 2), Math.fround(.62171))
+    assert.ok(Math.abs(tex('gMap').image.data[2] / 255 - .62171) <= .5 / 255)
+  } finally { m.dispose(); ground.dispose() }
+})
 
 const TREADMARKS = ['stone', 'asphalt', 'earth', 'grass', 'leaves', 'mud', 'snow']
 test('every surface follows the common description', () => {
@@ -12,6 +69,19 @@ test('every surface follows the common description', () => {
     for (let i = 0; i < 4000; i++) { const x = (i % 97 - 48) * 0.031, z = (i % 61 - 30) * 0.043, d = s.depth(x, z); assert(d <= 1e-12 && d >= -(s.relief ?? 0) - 1e-9, `${name} ${d}`); assert.equal(d, s.depth(x, z)); if (s.swell) assert(Math.abs(s.swell(x, z)) < 0.05) }
   }
 })
+test('layer-space rays, sun and depth follow the same frame as the surface', () => {
+  for (const [surface, probe] of [['puddleIce', 'refract(-gV,'], ['pebbles', 'dot(s.slope,gSunL.xz)'],
+    ['aggregate', 'run*gSunL.xz']]) {
+    const m = createSurfaceMaterial({ layers: [{surface, angle: 1, scale: 2}], size: [.5,.5], weather: { growth: 'joints' } })
+    const shader = { uniforms: {}, vertexShader: '', fragmentShader: '#include <common>\n#include <normal_fragment_maps>' }
+    try {
+      m.material.onBeforeCompile(shader)
+      assert.ok(shader.fragmentShader.includes(probe), surface)
+      assert.ok(shader.fragmentShader.replace(/\s/g,'').includes('t.depth*=frame.z;'))
+    } finally { m.dispose() }
+  }
+})
+
 test('herringbone blocks tile the plane', () => {
   const { block } = getSurface('parquet'), cells = new Map()
   for (let i = -30; i < 30; i++) for (let j = -30; j < 30; j++) { const b = block((i + 0.5) * 0.09, (j + 0.5) * 0.09), k = `${b.along},${b.i},${b.j}`; cells.set(k, (cells.get(k) ?? 0) + 1); assert(b.along ? b.j === j && i >= b.i && i < b.i + 6 : b.i === i && j >= b.j && j < b.j + 6) }

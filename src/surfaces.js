@@ -12,10 +12,15 @@ import { gravelContact } from './litter/gravel-contact.js'
 import { Group, Mesh, Vector3 } from 'three'
 import { createBlades } from './blades.js'
 import { createGrounds } from './height.js'
-import { createSurfaceMaterial, readLayers, toLayer } from './material.js'
+import { atLayer, createSurfaceMaterial, readLayers } from './material.js'
 import { buildMesh, LAWN_HEIGHT } from './mesh.js'
 import { QUALITY } from './quality.js'
 import { createClods, createStones } from './scatter.js'
+import { localSun } from './shading.js'
+
+// Depth needs the full grid even if the first frame used the distant mesh.
+// The blade material exists before the camera requests its first tile.
+export const surfaceDetails = new WeakMap()
 
 /** A finished piece of ground from one to four blended surfaces. See docs/API.md. */
 export function createSurfaces({
@@ -27,6 +32,9 @@ export function createSurfaces({
   quality = 'high',
   ...options
 } = {}) {
+  // Later contact updates must sample the same rectangle as the mesh.
+  size = [size[0], size[1]]
+  centre = [centre[0], centre[1]]
   const list = readLayers(layers)
   const caps = options.outcrops?.length ? outcropField(options.outcrops) : null
   if (caps) {
@@ -104,17 +112,17 @@ export function createSurfaces({
   const x0 = centre[0] - size[0] / 2,
     z0 = centre[1] - size[1] / 2,
     scratch = {}
+  const shares = new Array(list.length)
   /** Share of every layer at a point, top layer first in line. */
   const weights = (x, z) => {
-    const w = list.map(() => 0)
     let left = 1
     for (let i = list.length - 1; i > 0; i--) {
       const m = Math.max(0, Math.min(1, list[i].mask(x, z)))
-      w[i] = left * m
+      shares[i] = left * m
       left *= 1 - m
     }
-    w[0] = left
-    return w
+    shares[0] = left
+    return shares
   }
   let deposit
   const swells = !!raised || !!caps || list.some((l) => l.surface.swell || l.mask?.cut),
@@ -126,20 +134,28 @@ export function createSurfaces({
       }
       const w = weights(x, z)
       let y = caps ? caps(x, z)[2] : 0
-      list.forEach((l, i) => {
+      for (let i = 0; i < list.length; i++) {
+        const l = list[i]
         if (l.mask?.cut) y += l.mask.cut(x, z)
-        if (w[i] && l.surface.swell) y += w[i] * l.surface.swell(...toLayer(l, x, z)) * l.scale
-      })
+        if (w[i] && l.surface.swell) y += w[i] * atLayer(l, x, z, l.surface.swell) * l.scale
+      }
       if (deposit && crust) y *= 0.19
       return y + (deposit ? deposit.sample(x, z, 3) : 0)
     }
   const top = (x, z) => grounds.at(x, z) + lift(x, z),
-    normal = (x, z, e = caps || raised ? 0.01 : 0.035) => {
-      if (!swells) return grounds.normal(x, z, e)
+    normal = (x, z, e = caps || raised ? 0.01 : 0.035, out = []) => {
+      if (!swells) {
+        const n = grounds.normal(x, z, e, out)
+        if (n !== out) { out[0] = n[0]; out[1] = n[1]; out[2] = n[2] }
+        return out
+      }
       const u = top(x - e, z) - top(x + e, z),
         v = top(x, z - e) - top(x, z + e),
         l = Math.hypot(u, 2 * e, v)
-      return [u / l, (2 * e) / l, v / l]
+      out[0] = u / l
+      out[1] = (2 * e) / l
+      out[2] = v / l
+      return out
     }
   const field = swells
     ? {
@@ -193,6 +209,8 @@ export function createSurfaces({
   mesh.castShadow = relief || !!edges.length || !!options.weather
   const nearGeometry = mesh.geometry,
     view = new Vector3()
+  const details = { nearGeometry }
+  surfaceDetails.set(mesh, details)
   // Scatter follows the same two triangles per cell as the visible grid.
   const positions = nearGeometry.attributes.position
   const cols = Math.ceil(size[0] / cell),
@@ -247,7 +265,7 @@ export function createSurfaces({
           onMesh,
           (x, z) => {
             const l = list[main(x, z)]
-            return l.surface.depth(...toLayer(l, x, z)) * l.scale
+            return atLayer(l, x, z, l.surface.depth) * l.scale
           },
           list.length === 1 ? list[0].surface.name : null,
           pocket ? caps : null,
@@ -263,6 +281,7 @@ export function createSurfaces({
     const q = QUALITY[name]
     if (!q) throw new RangeError(`Unknown quality "${name}"`)
     if (name === level) return
+    const previousStones = stones, previousClods = clods
     level = name
     shade.setQuality(name)
     if (dressing?.userData.coverCuts) {
@@ -295,7 +314,7 @@ export function createSurfaces({
             // A tuft can lean out onto the less grassy side of a blend.
             layer = verge ?? list[main(x, z)]
           }
-          return !layer.surface.turf || layer.surface.turf(...toLayer(layer, x, z))
+          return !layer.surface.turf || atLayer(layer, x, z, layer.surface.turf)
         },
         centre,
         size,
@@ -334,7 +353,7 @@ export function createSurfaces({
           if (w?.growth === 'lava' && deposit.sample(x, z, 0) > .12) return null
           if (crust && deposit.sample(x, z, 1) < 0.25) return null
           if (!k || (k.buried && deposit?.sample(x, z, 0) > 0.44)) return null
-          return k.accept && !k.accept(...toLayer(l, x, z)) ? null : k
+          return k.accept && !atLayer(l, x, z, k.accept, k) ? null : k
         },
         mineral: shade.uniforms.gMineral,
         kinds: list.map((l) => l.surface.clods).filter(Boolean),
@@ -346,6 +365,8 @@ export function createSurfaces({
     if (clods) clods.group.visible = q.stones
     if (stones) stones.group.visible = q.stones
     shade.uniforms.gStones.value = q.stones && stones ? 1 : 0
+    details.blades = blades?.material
+    details.onQuality?.(previousStones !== stones && stones.group, previousClods !== clods && clods.group)
   }
   // Reserve the continuous mesh, then apportion the remaining triangles
   // across nearby detail, counting a shadow submission for every caster.
@@ -402,6 +423,7 @@ export function createSurfaces({
     }
   }
   const centreHeight = top(...centre)
+  const setSun = localSun(group, shade.uniforms.gSun)
   setQuality(quality)
   return {
     group,
@@ -412,7 +434,7 @@ export function createSurfaces({
     setQuality,
     setWetness: shade.setWetness,
     setWear: shade.setWear,
-    setSun: shade.setSun,
+    setSun,
     setContacts: (inputs) => shade.setContacts(caps ? [...inputs, options.contacts.at(-1)] : inputs),
     setCover: shade.setCover,
     get quality() {
@@ -428,12 +450,14 @@ export function createSurfaces({
       grounds.sample(x, z, scratch)
       const hit = baked?.grid.query(x,z,scratch)
       out.height = hit ? hit.y : top(x,z)
-      out.normal = hit ? [hit.nx, hit.ny, hit.nz] : normal(x,z)
+      const n = out.normal ??= [0, 1, 0]
+      if (hit) { n[0] = hit.nx; n[1] = hit.ny; n[2] = hit.nz }
+      else normal(x, z, undefined, n)
       out.name = s.name
       out.kind = s.step.kind
       out.material = s.step.material
       out.hard = s.step.hard
-      out.depth = s.depth(...toLayer(l, x, z)) * l.scale
+      out.depth = atLayer(l, x, z, s.depth) * l.scale
       out.wet = Math.max(
         0,
         Math.min(1, shade.info.get(x, z, 1) + shade.uniforms.gWet.value * (0.62 + 0.45 * scratch.wet)),
@@ -446,16 +470,19 @@ export function createSurfaces({
       return out
     },
     update(camera, seconds = 0) {
+      setSun()
       if (!camera) {
         shade.uniforms.gTime.value = seconds
         return
       }
       if (camera.getWorldPosition) camera.getWorldPosition(view)
       else view.copy(camera.position)
+      group.worldToLocal(view)
       const dx = Math.max(0, Math.abs(view.x - centre[0]) - size[0] / 2)
       const dz = Math.max(0, Math.abs(view.z - centre[1]) - size[1] / 2)
       const far = dx * dx + dz * dz + (view.y - centreHeight) ** 2 > 121
-      if (farGeometry) mesh.geometry = far ? farGeometry : nearGeometry
+      if (farGeometry && (mesh.geometry === nearGeometry || mesh.geometry === farGeometry))
+        mesh.geometry = far ? farGeometry : nearGeometry
       if (stones && edges.length) {
         stones.group.visible = !far && QUALITY[level].stones
         shade.uniforms.gStones.value = +stones.group.visible

@@ -270,10 +270,10 @@ function seatCushions(bed,anchor,width) {
   for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
     const x=anchor+width*((i+.5)/cols-.5),z=width*((j+.5)/rows-.5)
     const k=4*(i+j*cols),cover=mossCover(x,z)
-    map[k]=cover*.82
-    map[k+3]=cover*(.018+.016*swellNoise(x*13,z*17,106))
+    map[k]=T.DataUtils.toHalfFloat(cover*.82)
+    map[k+3]=T.DataUtils.toHalfFloat(cover*(.018+.016*swellNoise(x*13,z*17,106)))
   }
-  const growth=new T.DataTexture(map,cols,rows,T.RGBAFormat,T.FloatType)
+  const growth=new T.DataTexture(map,cols,rows,T.RGBAFormat,T.HalfFloatType)
   growth.minFilter=growth.magFilter=T.LinearFilter
   growth.needsUpdate=true
   bed.uniforms.gDeposit.value=growth

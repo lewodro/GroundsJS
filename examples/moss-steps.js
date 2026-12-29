@@ -1,9 +1,10 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Changed the cover lookup to read half floats.
 import { hash4 } from '../src/hash.js'
 import { smooth, swellNoise } from '../src/surfaces/base.js'
-import { BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshStandardMaterial } from 'three'
+import { BufferGeometry, DataUtils, DoubleSide, Float32BufferAttribute, Mesh, MeshStandardMaterial } from 'three'
 
 // Offset courses, with recessed corners where adjacent blocks meet.
 export function nose(x, z) {
@@ -47,7 +48,7 @@ export function stepEdges(ground, width, edges) {
   const cover = (x,z) => {
     const col = Math.min(image.width-1,Math.floor((x/width+.5)*image.width))
     const row = Math.max(0,Math.floor((z/width+.5)*image.height))
-    return image.data[4*(col+row*image.width)]
+    return DataUtils.fromHalfFloat(image.data[4*(col+row*image.width)])
   }
   const run = Math.min(width,2*halfWidth-.048)
   const segments = Math.ceil(run / .008)

@@ -1,6 +1,8 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Updated lighting to use the scene unless colours are supplied.
+import { SCENE_LIGHT } from '../shading.js'
 // Both levels sample integer world vertices. The far grid advances by one
 // coarse cell, the fade by one fine cell. Texture coordinates never follow
 // the camera. The outer mesh shares the exact inner perimeter vertices.
@@ -102,7 +104,7 @@ void main() {
   #endif
   vec3 transformedNormal = normalMatrix * vNormalGround;
   vec4 worldPosition = modelMatrix * vec4(vAt, 1.);
-  vec4 mvPosition = viewMatrix * worldPosition;
+  vec4 mvPosition = modelViewMatrix * vec4(vAt, 1.);
   gl_Position = projectionMatrix * mvPosition;
   #include <shadowmap_vertex>
   #include <fog_vertex>
@@ -117,16 +119,21 @@ export const fragment = /* glsl */`
 #include <shadowmap_pars_fragment>
 #include <shadowmask_pars_fragment>
 uniform sampler2D grains, trail;
+uniform mat4 modelViewMatrix;
 uniform float thickness, resolution, cell;
 uniform vec3 groundSun, skylight, sunlight;
+uniform bool directSet, ambientSet;
 uniform int soil, debugView;
 varying vec3 vAt, vNormalGround;
 varying vec4 vState;
 varying float vLight, vTrail;
 
 void main() {
+  ${SCENE_LIGHT}
+  vec3 directLightColour = directSet ? sunlight : sceneSun;
+  vec3 skyColour = ambientSet ? skylight : sceneSky;
   vec3 n = normalize(vNormalGround);
-  vec3 eye = normalize(cameraPosition - vAt);
+  vec3 eye = normalize(-modelViewMatrix[3].xyz * mat3(modelViewMatrix) - vAt);
   vec2 p = vAt.xz;
   float pixel = max(length(dFdx(vAt)), length(dFdy(vAt)));
   float pressed = vState.y, sink = max(0., -vState.x) / thickness;
@@ -204,13 +211,13 @@ void main() {
     float frost = .944 + .096 * (drift.a - .5) + .047 * chip + .085 * (grains2.a - .5);
     float crustLight = 1. + broken * (.37 * chip - .24 * (1. - crust));
     vec3 blue = mix(vec3(.56, .71, .82), vec3(.087, .365, .84), clamp(sink * .86 + broken * .32, 0., 1.));
-    vec3 scatter = skylight * blue * sky * ao;
-    vec3 direct = sunlight * (.036 + .687 * ndl) * light * (1. - .39 * sink);
+    vec3 scatter = skyColour * blue * sky * ao;
+    vec3 direct = directLightColour * (.036 + .687 * ndl) * light * (1. - .39 * sink);
     colour = (scatter + direct) * frost * crustLight * (1. - .07 * pressed);
     vec3 h = normalize(groundSun + eye);
     float sparkle = smoothstep(.783, .99, facets.b) * smoothstep(.18, .64, dot(h, n));
     sparkle *= smoothstep(.33, .85, grains2.a) * micro * smoothstep(.64, .94, vNormalGround.y) * (1. - .84 * pressed);
-    colour += sunlight * light * (sparkle * 1.19 + .025 * pow(max(0., dot(n, h)), 17.));
+    colour += directLightColour * light * (sparkle * 1.19 + .025 * pow(max(0., dot(n, h)), 17.));
     rough = .87 - .19 * pressed;
   } else if (soil == 1) {
     // A softened waterline follows the cavity. Let fine soil break up
@@ -226,14 +233,14 @@ void main() {
     vec3 earth = mix(vec3(.162, .086, .038), vec3(.039, .017, .007), damp);
     earth *= 1. - .18 * smoothstep(.04, .37, sink);
     earth *= 1. + .52 * chip + .27 * (grains2.a - .5);
-    colour = earth * (skylight * sky + sunlight * ndl * light) * ao;
+    colour = earth * (skyColour * sky + directLightColour * ndl * light) * ao;
     float fresnel = pow(1. - max(0., dot(eye, n)), 4.);
     rough = .87 - .53 * damp;
     vec3 halfway = normalize(groundSun + eye);
     float glint = pow(max(0., dot(n, halfway)), mix(9., 320., pow(1. - rough, 3.)));
-    vec3 reflected = mix(skylight * vec3(1.42, 1.08, .83), vec3(.63, .73, .8), fresnel);
+    vec3 reflected = skyColour * mix(vec3(1.42, 1.08, .83), vec3(2.42, 1.87, 1.38), fresnel);
     colour += reflected * (.008 + .166 * fresnel) * damp * damp * sky * ao;
-    colour += sunlight * glint * (.005 + .19 * damp * damp * damp) * light;
+    colour += directLightColour * glint * (.005 + .19 * damp * damp * damp) * light;
     // A saturated bed catches the sky. Blend radiance at the irregular
     // waterline so a steep wall cannot turn into a tilted stripe of chrome.
     if (pool > 0.) {
@@ -245,10 +252,10 @@ void main() {
       // The soft light under a shallow, turbid film comes from a wider
       // solid angle than the direct illumination of the earth below it.
       float filmLight = shadow * mix(.12 + .51 * max(0., groundSun.y), vLight, .26);
-      vec3 water = silt * (skylight * .93 + sunlight * max(0., groundSun.y) * filmLight) * (1. + .08 * chip);
-      vec3 dome = mix(skylight * 1.09, vec3(.65, .76, .9), grazing);
+      vec3 water = silt * (skyColour * .93 + directLightColour * max(0., groundSun.y) * filmLight) * (1. + .08 * chip);
+      vec3 dome = skyColour * mix(vec3(1.09), vec3(2.5, 1.95, 1.55), grazing);
       water += dome * (.061 + .47 * grazing) * (.57 + .32 * sediment + .11 * sky);
-      water += sunlight * .41 * filmLight * pow(max(0., dot(film, halfway)), 278.);
+      water += directLightColour * .41 * filmLight * pow(max(0., dot(film, halfway)), 278.);
       colour = mix(colour, water * (.91 + .09 * ao), pool);
       n = normalize(mix(n, film, pool));
       rough = mix(rough, .09, pool);
@@ -270,11 +277,11 @@ void main() {
     float lug = wet * smoothstep(.642, .84, pressed);
     dune *= 1. + .22 * (drift.a - .5) + .068 * chip + .54 * (facets.b - .5) * micro
       - .21 * pressed - .16 * damp - .31 * lug;
-    colour = dune * (skylight * sky + sunlight * ndl * light) * ao;
+    colour = dune * (skyColour * sky + directLightColour * ndl * light) * ao;
     float sheen = pow(1. - max(0., dot(n, eye)), 5.);
     float smoothBed = smoothstep(.33, .79, n.y);
-    colour += wet * (.11 + damp * .22 + lug * .088) * sheen * skylight * smoothBed;
-    colour += sunlight * light * (.013 + wet * .093 + damp * .083 - lug * .028)
+    colour += wet * (.11 + damp * .22 + lug * .088) * sheen * skyColour * smoothBed;
+    colour += directLightColour * light * (.013 + wet * .093 + damp * .083 - lug * .028)
       * pow(max(0., dot(n, normalize(groundSun + eye))), 33. + damp * 28.);
     rough = .96 - wet * .53;
   }

@@ -4,9 +4,42 @@
 // Modified to cover WebGLRenderer litter hooks, shoot highlights and ANGLE searches.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { getConsoleFunction, setConsoleFunction } from 'three'
 import * as gl from 'groundsjs'
 import * as nodes from 'groundsjs/nodes'
 import { build, maps } from './build.mjs'
+
+test('pressed leaves share a material with moss shoots without reading absent leaf data', () => {
+  const ground = nodes.createSurfaces({ size: [1, 1], layers: ['slabs'],
+    weather: { age: 1, moisture: 1, shade: 1, moss: 1, litter: 1, leafPressure: .8 } })
+  const previous = getConsoleFunction(), warnings = []
+  try {
+    const shoot = ground.group.getObjectByName('grounds-moss')
+    const leaves = ground.group.getObjectByName('grounds-litter')
+    assert.ok(!shoot.geometry.hasAttribute('leafState') && leaves.geometry.hasAttribute('leafState'))
+    setConsoleFunction((level, message) => { if (level !== 'log') warnings.push(message) })
+    for (const backend of ['webgl', 'webgpu']) {
+      assert.match(build(leaves, backend).vertex, /leafState/)
+      assert.doesNotMatch(build(shoot, backend).vertex, /leafState/)
+    }
+    assert.deepEqual(warnings, [])
+  } finally { setConsoleFunction(previous); ground.dispose() }
+})
+
+test('deposited litter filters the pores and bark cracks at their pixel footprint', () => {
+  const options = { layers: ['slabs'], size: [1, 1], weather: { litter: 1 } }
+  const a = gl.createSurfaces(options), b = nodes.createSurfaces(options)
+  try {
+    const shader = { uniforms: {}, vertexShader: '', fragmentShader: '#include <color_fragment>' }
+    a.group.getObjectByName('grounds-litter').material.onBeforeCompile(shader)
+    assert.match(shader.fragmentShader, /fwidth\(localPoint.xz\)/)
+    assert.match(shader.fragmentShader, /fwidth\(litterUV\)/)
+    for (const backend of ['webgl', 'webgpu']) {
+      const { fragment } = build(b.group.getObjectByName('grounds-litter'), backend)
+      assert.ok(fragment.match(/fwidth\(/g)?.length >= 2)
+    }
+  } finally { a.dispose(); b.dispose() }
+})
 
 test('all litter beds retain settled positions, both LODs, root support and wet response', () => {
   for (const bedType of ['ivy', 'drift', 'autumn', 'mulch', 'needles', 'verge', 'wall', 'roots', 'crossing']) {
@@ -34,15 +67,15 @@ test('all litter beds retain settled positions, both LODs, root support and wet 
         const root = b.group.children.find(o => o.geometry?.attributes.blade)
         const shader = { vertexShader: '#include <begin_vertex>', fragmentShader: '' }
         original[0].children[0].material.onBeforeCompile(shader, { isWebGLRenderer: true })
-        assert.match(shader.vertexShader, /vBlade=leafState.y/)
-        assert.match(shader.vertexShader, /vBlade=4\./)
+        assert.match(shader.vertexShader, /vBlade=blade;/)
+        assert.doesNotMatch(shader.vertexShader, /leafState/)
         for (const mesh of [root, pieces[0].children[0]]) {
           assert.ok(!mesh.geometry.hasAttribute('leafState'))
           for (const backend of ['webgl', 'webgpu']) {
             const { vertex, fragment } = build(mesh, backend, null, true)
-            assert.doesNotMatch(vertex, /\bblade\b|\bleafState\b/)
-            assert.match(vertex, mesh.isInstancedMesh ? /ground_vBlade = 4\.0/ :
-              /ground_vBlade = vec3(?:<f32>)?\( 0\.0, 0\.0, 0\.0 \)\.y/)
+            assert.doesNotMatch(vertex, /\bleafState\b/)
+            assert.match(vertex, /ground_vBlade = (?:\w+\.)?blade\b/)
+            assert.match(fragment, /grounds_rootGrain/)
             assert.match(fragment, /front_facing|gl_FrontFacing/)
             assert.match(fragment, /indirectDiffuse .+0\.18, 0\.13, 0\.035/)
           }

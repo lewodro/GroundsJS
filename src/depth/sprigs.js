@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Changed mask tests and clipping to follow the local patch.
 import {
   DoubleSide, Float32BufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, Vector3,
   MeshDepthMaterial, MeshStandardMaterial, RGBADepthPacking,
@@ -29,7 +30,7 @@ function pavingVisible(ground, eye, radius) {
       for (let i = left; i < right; i++) {
         const k = 4 * (j * width + i)
         if (l > 0 && data[k + l - 1] <= 0) continue
-        if (l < ground.layers.length - 1 && data[k + l] >= 1) continue
+        if (l < ground.layers.length - 1 && data[k + l] === 255) continue
         return true
       }
     }
@@ -130,7 +131,7 @@ export function jointSprigs(ground, uniforms, header, vertex, n) {
     vGrass=mix(vGrass,tint*(.42+.86*position.y+.22*position.x),herb);
     vBlade=vec2(position.x,position.y);
     vec3 curl=vec3(-dir.x*(1.-position.y),bend+.28,-dir.y*(1.-position.y));
-    vCurl=normalize(mat3(viewMatrix)*curl);
+    vCurl=normalize(mat3(modelViewMatrix)*curl);
   `
   function compile(shader) {
     Object.assign(shader.uniforms,uniforms,{gBox:ground.uniforms.gBox,dViewClip:{value:viewClip},dCells:{value:windowCells}})
@@ -147,7 +148,7 @@ export function jointSprigs(ground, uniforms, header, vertex, n) {
   return {
     mesh,
     update(eye, camera) {
-      viewClip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+      viewClip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(ground.group.matrixWorld)
       // Clip whole site rows and columns on the CPU. Boundary cells
       // retain the exact half-open world-space test in the vertex shader.
       const box = ground.uniforms.gBox.value

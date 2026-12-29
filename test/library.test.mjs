@@ -1,5 +1,7 @@
 // Modified to include the field way presets.
-import { Mesh, PerspectiveCamera, Texture } from 'three'
+import { Mesh, NoColorSpace, PerspectiveCamera, SRGBColorSpace, Texture } from 'three'
+import { bakeLayer } from '../src/surfaces/bake.js'
+import { getSurface } from '../src/index.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createGrounds, createSurfaceMaterial, createSurfaces, transition, groundPresets, surfaceNames } from '../src/index.js'
@@ -32,6 +34,28 @@ test('a worn boundary supplies signed distances, normals and footing', () => {
   assert.equal(g.at(1, 0), 0)
   assert.equal(g.surfaceAt(-0.5, 0).name, 'asphalt')
   g.dispose()
+})
+
+test('baked colour filters in linear light while packed masks and alpha stay linear', () => {
+  const layer = { scale: 1, sin: 0, cos: 1 }
+  const source = { ...getSurface('clinker'), pitch: 1, relief: .01,
+    paint: x => ({ rgb: x < 0 ? 0x000000 : 0xffffff, gain: .5, depth: -.005 }) }
+  const bake = surface => bakeLayer({ ...layer, surface }, [2, 1], [0, 0])
+  const colour = bake(source)
+  assert.equal(colour.colorSpace, SRGBColorSpace)
+  assert.deepEqual([...colour.image.data], [0, 0, 0, 128, 188, 188, 188, 128])
+  for (const name of surfaceNames()) {
+    const surface = getSurface(name)
+    if (surface.paint) assert.doesNotMatch(surface.glsl, /bakedPixel\.rgb\s*\*\s*bakedPixel\.rgb/, name)
+  }
+  colour.dispose()
+  for (const surface of [getSurface('roadAsphalt'), getSurface('crackedClay'),
+    ...['tractorTrack', 'fieldPanels', 'fieldRoad'].map(key => groundPresets[key].layers[0].surface)]) {
+    const mask = bake({ ...surface, pitch: 1, paint: () => ({ rgb: 0x804020, gain: 1, depth: 0 }) })
+    assert.equal(mask.colorSpace, NoColorSpace, surface.name)
+    assert.deepEqual([...mask.image.data.slice(0, 3)], [128, 64, 32])
+    mask.dispose()
+  }
 })
 
 test('rotated and repeated layers own distinct filtered bakes', () => {

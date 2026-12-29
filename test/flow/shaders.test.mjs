@@ -8,6 +8,27 @@ import * as T from 'three'
 import { debrisMaterial, followSurface } from '../../src/flow/debris.js'
 import { createBlades } from '../../src/blades.js'
 import { patchBankGrassShader } from '../../examples/flow/banks.js'
+import { fragment as flow, vertex as skin } from '../../src/flow/skin.js'
+import { fragment as reactive } from '../../src/reactive/shaders.js'
+
+test('the flow skin follows its model transform in the colour and shadow passes', () => {
+  assert.ok(skin.includes('worldPosition=modelMatrix*vec4(world,1.)'))
+  assert.ok(skin.includes('mvPosition=modelViewMatrix*vec4(world,1.)'))
+  assert.ok(!flow.includes('cameraPosition-world'))
+  assert.ok(flow.includes('mat3(modelViewMatrix)'))
+})
+
+test('flow and reactive ground have no fixed daylight when the lights go dark', () => {
+  for (const fragment of [flow, reactive]) {
+    assert.ok(fragment.includes('directionalLights[0].color'))
+    assert.ok(fragment.includes('ambientLightColor'))
+    assert.ok(fragment.includes('hemisphereLights[0].skyColor'))
+  }
+  assert.doesNotMatch(flow, /vec3\(\.93,\.72,-\.48\)|sky\+=\.066/)
+  assert.match(flow, /sky=sceneSky\*/)
+  assert.match(flow, /lit=mix\([^;]+sceneSky\+sun/)
+  for (const term of ['reflected', 'dome']) assert.ok(reactive.includes(term + ' = skyColour *'))
+})
 
 function template(id) {
   return {

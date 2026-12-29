@@ -1,3 +1,4 @@
+// Added a check for mask disposal when the material is released.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { MeshStandardMaterial, ShaderLib } from 'three'
@@ -48,4 +49,16 @@ test('a second call replaces the fields and patches the shader once', () => {
   assert.equal(s.uniforms.fieldStrip.value.z, 9); assert.equal(first.uniforms.fieldStrip.value.z, 9)
   assert.ok(!s.fragmentShader.includes('fieldMask')); assert.notEqual(m.customProgramCacheKey(), key)
   assert.throws(() => ploughMaterial(m, { width: 0 }), RangeError); assert.equal(s.uniforms.fieldStrip.value.z, 9)
+})
+
+test('disposing a ploughed material releases its current mask exactly once', () => {
+  const material = new MeshStandardMaterial()
+  const released = []
+  for (const far of [2, 4]) {
+    ploughMaterial(material, { far, mask: () => 1 })
+    compile(material).uniforms.fieldMask.value.addEventListener('dispose', () => released.push(far))
+  }
+  assert.deepEqual(released, [2])
+  material.dispose()
+  assert.deepEqual(released, [2, 4])
 })

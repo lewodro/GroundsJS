@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Limited display geometry independently of the simulation grid.
 import { aggregate } from './grain.js'
 import { contactMap } from './contact.js'
 import { fineChannel } from './channel.js'
@@ -124,8 +125,10 @@ export function createFlowView(f, renderer, side = f.resolution) {
     /interleavedGradientNoise\(\s*gl_FragCoord\.xy\s*\)/g,
     '0.37',
   )
+  // Bound display geometry independently of the simulation and skin textures.
+  const segments = Math.min(1024, 4 * side)
   const mesh = new T.Mesh(
-    new T.PlaneGeometry(f.size, f.size, 4 * side, 4 * side),
+    new T.PlaneGeometry(f.size, f.size, segments, segments),
     new T.ShaderMaterial({
       lights: true,
       uniforms,

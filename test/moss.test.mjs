@@ -1,6 +1,7 @@
+// Updated thickness checks to decode half floats.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Vector3 } from 'three'
+import { DataUtils, Vector3 } from 'three'
 import { createSurfaces, growthModes } from '../src/index.js'
 import { country } from '../src/surfaces/country.js'
 import { apronGap, seepageBed } from '../examples/moss-drainage.js'
@@ -168,7 +169,7 @@ test('cup thalli stay low while mature cups survive a standing view', () => {
   const bed = patch('cups')
   const mesh = bed.group.getObjectByName('grounds-moss')
   const deposit = bed.uniforms.gDeposit.value.image.data
-  for (let i=3;i<deposit.length;i+=4) assert.ok(deposit[i] <= .00651)
+  for (let i=3;i<deposit.length;i+=4) assert.ok(DataUtils.fromHalfFloat(deposit[i]) <= .00651)
   bed.update({ position: new Vector3(0,1.7,2) })
   assert.ok(mesh.count > 0 && mesh.count < mesh.userData.fullCount)
   bed.dispose()

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified to precompile visible relief with the destination scene's lights.
 import { Float32BufferAttribute } from 'three'
-import { createGroundDepth as depth } from '../depth/index.js'
+import { attachDepth } from '../depth/index.js'
 import { casterPosition, nodeMaterial, refresh, sourceOf } from './material.js'
 import { gridCamera, gridPass, offscreen, requireRenderer } from './pass.js'
 
@@ -18,9 +18,8 @@ function pages(renderer, camera) {
     throw new Error('GroundsJS nodes: ground depth requires a non-logarithmic depth buffer')
   if (renderer.backend.isWebGLBackend) {
     const ext = renderer.backend.extensions
-    if (!ext.has('OES_texture_float_linear') ||
-        (!ext.has('EXT_color_buffer_float') && !ext.has('EXT_color_buffer_half_float')))
-      throw new Error('GroundsJS nodes: ground depth needs float linear filtering and half-float colour targets')
+    if (!ext.has('EXT_color_buffer_float') && !ext.has('EXT_color_buffer_half_float'))
+      throw new Error('GroundsJS nodes: ground depth needs half-float colour targets')
   }
   const state = {}
   return {
@@ -41,18 +40,14 @@ export function createGroundDepth(ground, options) {
   if (sourceOf(ground.mesh.material) === ground.mesh.material)
     throw new TypeError('GroundsJS nodes: createGroundDepth needs a ground from groundsjs/nodes')
 
-  // Reuse the terrain, state, scatter, fracture and page scheduling of the
-  // original depth factory. Only its private material descriptions get
-  // decorated. Restore the public node materials even if validation fails.
-  const meshes = new Map(), changed = new Set()
-  ground.group.traverse(mesh => {
-    if (!mesh.isMesh || sourceOf(mesh.material) === mesh.material) return
-    meshes.set(mesh, mesh.material)
-    mesh.material = sourceOf(mesh.material)
+  // Follow each source material, including batches created by setQuality.
+  const casters = new Map()
+  const api = attachDepth(ground, options, sourceOf, (source, caster) => {
+    const material = nodeMaterial(source)
+    if (caster && !casters.has(caster)) casters.set(caster, casterPosition(caster))
+    material.castShadowPositionNode = casters.get(caster) ?? null
+    refresh(material)
   })
-  let api
-  try { api = depth(ground, options) }
-  finally { for (const [mesh, material] of meshes) mesh.material = material }
 
   const sprigs = ground.group.getObjectByName('grounds-joint-sprigs')
   if (sprigs) {
@@ -63,33 +58,28 @@ export function createGroundDepth(ground, options) {
     sprigs.material = nodeMaterial(sprigs.material)
     sprigs.material.castShadowPositionNode = casterPosition(sprigs.customDepthMaterial)
   }
-  const casters = new Map()
   const projection = gridCamera()
-  function apply(on) {
-    changed.clear()
-    for (const [mesh, material] of meshes) {
-      if (changed.has(material)) continue
-      changed.add(material)
-      const caster = mesh.customDepthMaterial
-      if (on && caster?.isMeshDepthMaterial) {
-        if (!casters.has(caster)) casters.set(caster, casterPosition(caster))
-        material.castShadowPositionNode = casters.get(caster)
-      } else material.castShadowPositionNode = null
-      refresh(material)
+  let active, adapter
+  function forRenderer(renderer) {
+    if (renderer !== active || !renderer?.initialized) {
+      adapter = pages(renderer, projection)
+      if (active) api.invalidate()
+      active = renderer
     }
+    return adapter
   }
-  apply(true)
   return {
-    setEnabled(on) { api.setEnabled(on); apply(on) },
+    setEnabled: api.setEnabled,
     invalidate: api.invalidate,
     prepare(renderer, view) {
       if (view !== undefined && (!view?.scene?.isScene || !view?.camera?.isCamera))
         throw new TypeError('GroundsJS nodes: relief preparation needs both a scene and camera')
-      const adapter = pages(renderer, projection)
+      const adapter = forRenderer(renderer)
       const prepared = offscreen(renderer, () => {
         let ready
         adapter.compile = quad => { ready = renderer.compileAsync(pageMesh(quad), projection) }
-        api.prepare(adapter)
+        try { api.prepare(adapter) }
+        finally { delete adapter.compile }
         return Promise.resolve(ready)
       })
       if (!view) return prepared
@@ -102,7 +92,7 @@ export function createGroundDepth(ground, options) {
         await renderer.compileAsync(ground.group, camera, scene)
       })
     },
-    update(renderer, camera) { return api.update(pages(renderer, projection), camera) },
-    dispose() { api.dispose(); apply(false) },
+    update(renderer, camera) { return api.update(forRenderer(renderer), camera) },
+    dispose: api.dispose,
   }
 }

@@ -1,6 +1,7 @@
+// Added a check for a ground and camera under moving parents.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Scene, Vector3 } from 'three'
+import { Group, PerspectiveCamera, Scene, Vector3 } from 'three'
 import { createDeformation, createReactiveGround } from '../src/index.js'
 import { createField } from '../src/reactive/field.js'
 import { reactiveMesh } from '../src/reactive/mesh.js'
@@ -9,6 +10,22 @@ const options = { resolution: 256, size: 6, relief: 0 }
 const close = (a, b, eps = 1e-6) => assert(Math.abs(a - b) <= eps, `${a} vs ${b}`)
 const boot = { x: 0, z: 0, side: -1 }
 const wheel = { kind: 'tyre', x: 0.6, z: -1.6, fromZ: 1.6, width: 0.3, travel: 3.2 }
+
+test('the reactive window follows a parented camera in ground coordinates', () => {
+  const ground = createReactiveGround(options), rig = new Group(), camera = new PerspectiveCamera()
+  try {
+    ground.group.position.set(55, 2, 3)
+    ground.group.rotation.y = Math.PI / 2
+    rig.add(camera)
+    rig.position.set(57, 3, 0)
+    ground.update(camera)
+    close(ground.x, 3, ground.cell)
+    close(ground.z, 2, ground.cell)
+    const { vertexShader, fragmentShader } = ground.mesh.material
+    assert.ok(vertexShader.includes('modelViewMatrix * vec4(vAt'))
+    assert.ok(!fragmentShader.includes('cameraPosition - vAt'))
+  } finally { ground.dispose() }
+})
 
 test('a contact changes support, traction and compaction without allocating an output or normal', () => {
   const g = createDeformation(options), out = { normal: [0, 0, 0] }, n = out.normal

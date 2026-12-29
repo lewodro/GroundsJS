@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Updated stone details to use the bed coordinates.
 import { seamGrowth } from './stone-seams.js'
 import { socketShadows } from './stone-sockets.js'
 import { catchRain } from './stone-water.js'
@@ -13,6 +14,13 @@ import { createSurfaces } from './surfaces.js'
 import { createPavingMaterial } from './paving.js'
 import { hash4 } from './hash.js'
 import { smooth, swellNoise as noise } from './surfaces/base.js'
+
+// The setting, wear map, basins and drain use the same local XZ frame.
+function fieldFrame(shader) {
+  shader.vertexShader = shader.vertexShader.replace('vPave = (modelMatrix * pavePoint).xyz;', 'vPave = pavePoint.xyz;')
+  shader.fragmentShader = 'uniform mat4 modelViewMatrix;\n' +
+    shader.fragmentShader.replaceAll('mat3(viewMatrix)', 'mat3(modelViewMatrix)')
+}
 
 const bed = {
   name: 'jointBed',
@@ -400,6 +408,7 @@ export function createStoneField({ pattern = 'fan', size = [10, 10], quality = '
       `)
       .replace('normal = normalize(normal + mat3(viewMatrix)',
         'normal = normalize(normal + mat3(viewMatrix)*vec3(grit.g-0.5,0.,grit.b-0.5)*0.57 + mat3(viewMatrix)')
+    fieldFrame(shader)
   }
   material.customProgramCacheKey = () => 'laid-granite-' + pattern
   // Keep each batch below 65536 vertices for 16-bit indices.
@@ -734,6 +743,7 @@ export function createStoneField({ pattern = 'fan', size = [10, 10], quality = '
     const iron = metal.onBeforeCompile
     metal.onBeforeCompile = shader => {
       iron(shader)
+      fieldFrame(shader)
       shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
         #include <roughnessmap_fragment>
         float edge=abs(vPave.x+.98-.34*sin(.62*vPave.z));

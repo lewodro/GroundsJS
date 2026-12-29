@@ -1,13 +1,56 @@
+// Added loopback server tests for host, method and path restrictions.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { dirname, join, relative, sep } from 'node:path'
+import { once } from 'node:events'
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { request } from 'node:http'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { createDeformation } from '../src/reactive/index.js'
 import { makeFigure } from '../examples/reactive/figure.js'
 import { makeVehicle } from '../examples/reactive/vehicle.js'
 import { siteHeight } from '../examples/reactive/landscape.js'
 import { makeSimulation } from '../examples/reactive/simulation.js'
-import { localFile } from '../tools/serve.mjs'
+import { demoServer, localFile } from '../tools/serve.mjs'
+
+test('the demo server accepts only local hosts and public files inside the checkout', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'grounds-outside-'))
+  const here = await mkdtemp(join(dirname(fileURLToPath(import.meta.url)), 'public-'))
+  t.after(async () => {
+    await rm(here, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true })
+  })
+  await writeFile(join(here, '.hidden'), 'private')
+  await writeFile(join(dir, 'index.html'), 'outside')
+  await symlink(dir, join(here, 'link'), 'junction')
+  const path = '/test/' + here.split(sep).pop()
+  const server = demoServer().listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const { address: host, port } = server.address()
+  function get(path, method = 'GET', authority = host + ':' + port) {
+    return new Promise((resolve, reject) => {
+      request({ host, port, path, method, headers: { Host: authority } }, res => {
+        let body = ''
+        res.on('data', data => { body += data })
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }))
+      }).on('error', reject).end()
+    })
+  }
+  const denied = [path + '/.hidden', path + '/%2ehidden', path + '%5c.hidden', path + '/link/', path + '/link/index.html']
+  const results = await Promise.all(denied.map(url => get(url)))
+  const page = '/examples/compare-nodes/'
+  const foreign = await get(page, 'GET', 'foreign.invalid:' + port)
+  const post = await get(page, 'POST')
+  const ok = await get(page, 'GET', 'localhost:' + port)
+  const head = await get(page, 'HEAD')
+  assert.deepEqual({
+    exposed: denied.filter((url, i) => ![403, 404].includes(results[i].status)),
+    foreign: foreign.status, post: post.status, get: ok.status, head: head.status,
+    body: head.body, options: ok.headers['x-content-type-options'],
+  }, { exposed: [], foreign: 403, post: 405, get: 200, head: 200, body: '', options: 'nosniff' })
+})
 
 async function subject(material, mode = 'stand') {
   const ground = createDeformation({ material, height: siteHeight(material), resolution: 160, size: 5 })

@@ -63,6 +63,7 @@ test('the flow solver, reconstructed skin, contacts and debris use both node bac
         reference.step()
         view.update()
         assert.equal(view.target.width, side)
+        assert.ok(view.target.isWebGLRenderTarget && view.target.isRenderTarget)
         assert.equal(view.target === previous, side === f.resolution)
         assert.ok(skin.some(u => u.node.value === view.target.texture))
         assert.deepEqual(f.depth, reference.depth)
@@ -88,6 +89,8 @@ test('the flow solver, reconstructed skin, contacts and debris use both node bac
           } else {
             assert.match(fragment, /grounds_noise/)
             assert.match(vertex, /ground_layer/)
+            assert.ok(vertex.includes('ground_flowNormal') && fragment.includes('ground_flowNormal'),
+              'bias shadows along the displaced skin normal')
           }
         }
         assert.equal(r.getRenderTarget(), outer)

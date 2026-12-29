@@ -1,3 +1,4 @@
+// Added a check for contact indexing at the edge of a litter bed.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createLitter } from '../src/index.js'
@@ -23,6 +24,12 @@ for(const bedType of ['autumn','mulch','drift','needles','wall','verge','roots',
       }
     }
     const mat=tiles[0].children[0].material
+    const shader={vertexShader:'#include <begin_vertex>',fragmentShader:'#include <color_fragment>'}
+    mat.onBeforeCompile(shader,{isWebGLRenderer:true})
+    assert.match(shader.vertexShader,/attribute float blade;/)
+    assert.match(shader.vertexShader,/vBlade=blade;/)
+    assert.doesNotMatch(shader.vertexShader,/leafState/)
+    for (const piece of tiles.flatMap(t=>t.children)) assert.ok(piece.geometry.hasAttribute('blade'))
     const dry=mat.roughness
     ground.setWetness(1)
     assert.ok(mat.roughness<dry)
@@ -117,16 +124,35 @@ test('root and vine surface coordinates cover every vertex',()=>{
   }
 })
 
+test('refreshing litter contacts stays on the original rows when a size array is reused', () => {
+  const size = [1, 1]
+  const g = createLitter({ size, layers: ['slabs'], density: 450, deposit: () => 1 })
+  try {
+    const channel = () => g.uniforms.gMap.value.image.data.filter((_, i) => i % 4 === 2)
+    const original = channel()
+    assert.ok(original.some(Boolean))
+    size[0] = 4
+    let right = -Infinity
+    g.setContacts([{ shade(x) { right = Math.max(right, x); return 0 } }])
+    assert.ok(right <= .5, 'a contact outside this row would read the following row')
+    assert.deepEqual(channel(), original)
+  } finally { g.dispose() }
+})
+
 test('the tree collar carries steps without treating the trunk as a platform',()=>{
   const g=createLitter({...options,bedType:'roots',density:0})
   const trunkX=-.5
+  const normal=[0,0,0],out={normal}
   let contacts=0
   for(let i=0;i<36;i++){
     const angle=i*Math.PI/18
     const x=trunkX+.39*Math.cos(angle),z=.39*Math.sin(angle)
-    const hit=g.surfaceAt(x,z)
+    const hit=g.surfaceAt(x,z,out)
     assert.equal(hit.height,g.at(x,z))
-    if(hit.kind==='wood') contacts++
+    if(hit.kind==='wood'){
+      contacts++
+      assert.equal(hit.normal,normal)
+    }
     assert.ok(hit.height<1)
   }
   assert.ok(contacts>4)

@@ -85,6 +85,14 @@ ground.update(camera, seconds)
 ball.position.y = (ground.at(ball.position.x, ball.position.z) ?? 0) + radius
 ```
 
+Vite includes the three WebP maps in a production build. With esbuild, enable file imports for the maps and serve the output next to the page, or set `--public-path` to its URL.
+
+```sh
+npx esbuild main.js --bundle --format=esm --conditions=grounds-assets --loader:.webp=file --outdir=dist
+```
+
+To serve your own copies, use `loadTextures('/assets/grounds')` with or without the final slash. The esbuild condition and file loader are only needed for bundled maps.
+
 Blend surfaces from the collection:
 
 ```js
@@ -121,9 +129,9 @@ await renderer.compileAsync(scene, camera) // Once before showing the scene
 renderer.render(scene, camera)
 ```
 
-The corrected node entry passed **250 of 250 image comparisons** on an RTX 3080 Laptop with Chrome 159 and Three r187. On a 0–255 scale, WebGPU’s highest RGB mean absolute errors were 2.466 for ash stripes and 1.926 for volcanic rock. The next highest was 0.782. WebGL2 nodes peaked at 0.070. See the [shader inventory and verified results](docs/NODES.md#parity-notes).
+The run for the first WebGPU release passed **250 of 250 image comparisons** on an RTX 3080 Laptop with Chrome 159 and Three r187. On a 0–255 scale, WebGPU’s highest RGB mean absolute errors were 2.466 for ash stripes and 1.926 for volcanic rock. The next highest was 0.782. WebGL2 nodes peaked at 0.070. These results predate the current shading and texture changes. See the [shader inventory and measurements](docs/NODES.md#parity-notes).
 
-The node entry remains **experimental** because hardware validation covers one GPU, browser and Three.js revision. “Compared” covers the default catalogue scenes. Other options also have offline shader tests.
+The node entry remains **experimental** because hardware validation covers one GPU, browser and Three.js revision. “Compared” refers to the default catalogue scenes in that run. Other options also have offline shader tests.
 
 | Feature | WebGPU | WebGL2 via WebGPURenderer | Notes |
 | --- | --- | --- | --- |

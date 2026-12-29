@@ -1,7 +1,8 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
-import { DataTexture, LinearMipmapLinearFilter, LinearFilter } from 'three'
+// Changed pigment gain to work in linear light and kept data channels raw.
+import { Color, DataTexture, LinearMipmapLinearFilter, LinearFilter, SRGBColorSpace } from 'three'
 import { hash4 } from '../hash.js'
 import { smooth } from './base.js'
 
@@ -63,7 +64,7 @@ export function baked(
   title,
   relief,
   paint,
-  { material = 'stone', kind = material, hard = true, swell, rough = 0.89, pitch = 0.005, clods, finish = '' } = {},
+  { material = 'stone', kind = material, hard = true, swell, rough = 0.89, pitch = 0.005, clods, finish = '', dataMap = false } = {},
 ) {
   return {
     name,
@@ -73,6 +74,7 @@ export function baked(
     relief,
     swell,
     paint,
+    dataMap,
     pitch,
     clods,
     depth: (x, z) => paint(x, z).depth,
@@ -82,7 +84,7 @@ export function baked(
       s.depth=-bakedPixel.a*${relief.toFixed(5)};
       s.ao=1.-.71*bakedPixel.a;
       s.lit=1.-.31*bakedPixel.a;
-      s.colour=bakedPixel.rgb*bakedPixel.rgb*(.39+.62*grit.r+.60*stain.b);
+      s.colour=bakedPixel.rgb*(.39+.62*grit.r+.60*stain.b);
       s.slope=bakedSlope+(grit.gb-.5)*${(rough * 0.32).toFixed(3)};
       s.rough=${rough.toFixed(3)};
       ${finish}
@@ -91,7 +93,8 @@ export function baked(
 }
 
 export function bakeLayer(l, size, centre) {
-  const { paint, pitch, relief } = l.surface
+  const { paint, pitch, relief, dataMap } = l.surface
+  const colour = new Color()
   const [w, h] = size.map((v) => Math.min(l.surface.bakeLimit ?? 1120, Math.ceil(v / (pitch * l.scale))))
   const footprint = Math.max(size[0] / w, size[1] / h) / l.scale
   const data = new Uint8ClampedArray(w * h * 4)
@@ -104,14 +107,15 @@ export function bakeLayer(l, size, centre) {
         (z * l.cos - x * l.sin) / l.scale,
         footprint,
       )
-      const k = 4 * (i + j * w),
-        g = Math.sqrt(gain)
-      data[k] = (rgb >> 16) * g
-      data[k + 1] = ((rgb >> 8) & 255) * g
-      data[k + 2] = (rgb & 255) * g
+      const k = 4 * (i + j * w)
+      const pixel = dataMap || gain === 1 ? rgb : colour.setHex(rgb).multiplyScalar(gain).getHex()
+      data[k] = pixel >> 16
+      data[k + 1] = (pixel >> 8) & 255
+      data[k + 2] = pixel & 255
       data[k + 3] = 255 * (coverage ?? -depth / relief)
     }
   const map = new DataTexture(new Uint8Array(data.buffer), w, h)
+  if (!dataMap) map.colorSpace = SRGBColorSpace
   map.generateMipmaps = true
   map.minFilter = LinearMipmapLinearFilter
   map.magFilter = LinearFilter

@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Changed camera tracking to use ground coordinates.
 import {
   Box2, Color, DataTexture, FloatType, Group, LinearFilter, Mesh, RedFormat, RepeatWrapping, RGIntegerFormat,
   ShaderMaterial, UniformsLib, UniformsUtils, UnsignedIntType, Vector2, Vector3
@@ -10,6 +11,7 @@ import { createField } from './field.js'
 import { grainMap } from './grain.js'
 import { reactiveMesh } from './mesh.js'
 import { fragment, vertex } from './shaders.js'
+import { localSun } from '../shading.js'
 
 export { createDeformation } from './field.js'
 
@@ -36,6 +38,7 @@ export function createReactiveGround(options = {}) {
     soil: { value: ['snow', 'mud', 'sand', 'wetSand'].indexOf(api.material) },
     groundSun: { value: new Vector3(-0.65, 0.65, -0.38).normalize() },
     sunlight: { value: new Color(1.13, 1.04, 0.91) }, skylight: { value: new Color(0.26, 0.39, 0.58) },
+    directSet: { value: false }, ambientSet: { value: false },
     debugView: { value: 0 }
   })
   const material = new ShaderMaterial({
@@ -69,14 +72,21 @@ export function createReactiveGround(options = {}) {
       apron.needsUpdate = true
     }
   }
+  const view = new Vector3(), orient = localSun(group, uniforms.groundSun)
   function update(camera) {
-    if (camera) api.move(camera.position.x, camera.position.z)
+    orient()
+    if (camera) {
+      if (camera.getWorldPosition) camera.getWorldPosition(view)
+      else view.copy(camera.position)
+      group.worldToLocal(view)
+      api.move(view.x, view.z)
+    }
     sync()
   }
   function setSun(direction, direct, ambient) {
-    uniforms.groundSun.value.copy(direction).normalize()
-    if (direct !== undefined) uniforms.sunlight.value.set(direct)
-    if (ambient !== undefined) uniforms.skylight.value.set(ambient)
+    orient(direction)
+    if (direct !== undefined) { uniforms.sunlight.value.set(direct); uniforms.directSet.value = true }
+    if (ambient !== undefined) { uniforms.skylight.value.set(ambient); uniforms.ambientSet.value = true }
   }
   if (options.sun) setSun(options.sun)
   function releaseBuffers() {

@@ -4,6 +4,22 @@
 
 Units are metres, Y points up, coordinates are XZ.
 
+### Placement and precision
+
+Build a patch near its own origin. Move or turn `ground.group` (or its parent) to place it in the scene. The ground, masks, impressions, scatter, stone pools and depth pages use group coordinates. Keep the group upright at unit scale. Call `ground.update(camera, seconds)` after moving the camera or group, then `depth.update(renderer, camera)` if using relief. Cameras may have parents. Sun directions are world directions.
+
+```js
+import { Vector3 } from 'three'
+
+ground.group.position.set(10000, 0, -10000)
+ground.group.rotation.y = Math.PI / 2
+const p = ground.group.worldToLocal(player.getWorldPosition(new Vector3()))
+const hit = ground.surfaceAt(p.x, p.z)
+if (hit) ground.group.localToWorld(p.setY(hit.height))
+```
+
+`centre` selects a rectangle of the local field. It does not move the origin of the field. Keep callbacks, `at`, `surfaceAt`, contact coordinates and masks in that frame. Returned normals are local. Large **local** coordinates (for example `centre: [10000, 10000]`) do not support millimetre detail. Float32 steps there are about 0.98 mm. Use the group transform above for distant sites. For worlds where the camera, shadows or instanced objects still shake, shift the scene origin near the camera. Standalone `createSurfaceMaterial` and `createPavingMaterial` use the host's world coordinates.
+
 ## createReactiveGround(options) and createDeformation(options)
 
 See [Reactive ground](REACTIVE.md) for the moving window, contacts, support queries and fixed time step. The renderer-free field and drawable surface share the same interface.
@@ -46,6 +62,8 @@ Returns `sample(x, z, out)` with `distance`, `route`, `side`, `along`, `lift`, `
 
 The result has `group`, `mesh`, `uniforms`, `at(x, z)`, `update(camera, seconds)`, `setQuality(name)`, `setWetness(value)`, `setSun(direction)`, `setContacts(list)`, `setCover(cover)` and `dispose()`. `at` includes lawn and bed heights and returns `null` over a hole or outside the extent. `dispose` leaves the textures to you.
 
+CPU field queries keep float32 samples. On the GPU, masks, cover, climate and the surface control map use 8 bits per channel (maximum absolute packing error 0.5/255, about 0.002). Lawn distances, caps, deposits and depth state use half floats. Packing error is below one half-float spacing, under 0.1% for normal values and under 0.00000006 for subnormals. Terrain heights and track coordinates stay float32 with explicit bilinear interpolation.
+
 ## createSurfaces(options)
 
 One to four surfaces from the [collection](SURFACES.md), blended by masks.
@@ -61,8 +79,14 @@ One to four surfaces from the [collection](SURFACES.md), blended by masks.
 | `drops` | `0` | Single drops where `damp` fades out, from 0 to 1. Made for `splash()` |
 | `looseness`, `contacts`, `patches`, `cover`, `tint`, `sun`, `quality` | as above | `looseness` and `tint` act on gravel only, `patches` on lawn only |
 | `textures` | | Needed for gravel, cart track and lawn |
+| `material` | new standard material | Host for the ground mesh. In `createStoneField` it shades the joint bed. The stones have their own material |
+| `weather` | surface default | Pass `null` to disable the default weather |
 
 The upper layer settles into joints and hollows of the lower one first. The result has `group`, `mesh`, `layers`, `at(x, z)`, `surfaceAt(x, z, out)`, `update`, `setQuality`, `setWetness`, `setWear`, `setSun`, `setContacts`, `setCover` and `dispose`. With a function for `wear`, `setWear(0.5)` keeps it as given and other values scale it.
+
+Repeated calls to `surfaceAt` reuse the supplied output object and its normal array. Omit the output object to keep independent samples.
+
+`createGroundDepth(ground)` requires a regular mesh. An imprint grid already supplies its own relief. This applies to `tractorTrack`, `rutPools`, `leafMud`, `meadowTrack` and `campGround`. For options loaded at runtime, check `if (!ground.grid)` before attaching depth. Call `ground.update(camera)` before `depth.update(renderer, camera)` and dispose of depth before the ground.
 
 ## createSurfaceMaterial(options)
 
@@ -141,7 +165,9 @@ site.setCover({
 
 ### Presets
 
-Spread a recipe into the constructor, for example `createSurfaces({ ...groundPresets.autumnTrack, size: [4, 6] })`. The recipes use no external images. The garden verge uses the lawn blade renderer with a procedural base. The forest track leaves its central wheel channels free of blades. The keys include `campGround`, `abandonedSlabRoad`, `gardenPath` (ten years of growth), `rainyCobbles`, `autumnTrack`, `dryLake`, `lavaHeath`, `vineyardTrack` and the [field ways](SURFACES.md#field-ways). Spread the nested weather object separately when overriding individual amounts.
+Spread a recipe into the constructor, for example `createSurfaces({ ...groundPresets.autumnTrack, size: [4, 6] })`. Reading a preset builds its terrain once. `Object.keys(groundPresets)` lists names without building terrain. Copy the nested weather object separately when overriding individual amounts.
+
+The recipes use no external images. The garden verge uses the lawn blade renderer with a procedural base. The forest track leaves its central wheel channels free of blades. The keys include `campGround`, `abandonedSlabRoad`, `gardenPath` (ten years of growth), `rainyCobbles`, `autumnTrack`, `dryLake`, `lavaHeath`, `vineyardTrack` and the [field ways](SURFACES.md#field-ways).
 
 ## Contacts
 
@@ -231,6 +257,8 @@ Roads, junctions, roundabouts, driveways, drains, plazas and garden paths, see [
 ## Registry
 
 `surfaceNames()`, `getSurface(name)` and `registerSurface(description)`.
+
+Surface names are resolved at runtime. Bundles using `createSurfaces` include the built-in collection so a name can come from saved data. You can omit the preset builders by leaving `groundPresets` out of a bundled import.
 
 ## Shapes
 

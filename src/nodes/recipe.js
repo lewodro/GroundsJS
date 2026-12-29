@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Added checks for returns the shader inliner cannot preserve.
 // Read the small expression and control-flow vocabulary used by GroundsJS.
 // This is deliberately closed: no eval, driver shader strings or general GLSL
 // extensions. In particular a new declaration, directive or loop must be
@@ -78,6 +79,19 @@ function preprocess(source, values) {
   }
   if (stack.length) throw new SyntaxError('Unclosed #if')
   return lines.join('\n')
+}
+
+// The inliner moves the rest of a function into the other arm of a guard.
+// A return deeper in the tree would only exit its own statement list.
+function checkReturns(name, body, scope = 'function') {
+  for (const s of body) {
+    if (s.op === 'return' && scope !== 'function' && !(scope === 'guard' && s === body.at(-1)))
+      throw new SyntaxError('GroundsJS nodes: unsupported return in ' + name)
+    if (s.op === 'if') {
+      checkReturns(name, s.yes, scope === 'function' ? 'guard' : 'nested')
+      checkReturns(name, s.no, 'nested')
+    } else if (s.body) checkReturns(name, s.body, 'nested')
+  }
 }
 
 export function readRecipe(source, defines = {}) {
@@ -217,7 +231,9 @@ export function readRecipe(source, defines = {}) {
         return { mode, type: identifier(), name: identifier() }
       })
       if (functions.has(name)) fail('duplicate function ' + name)
-      functions.set(name, { type, parameters, body: block() })
+      const body = block()
+      checkReturns(name, body)
+      functions.set(name, { type, parameters, body })
     } else globals.push(...declaration())
   }
   if (!functions.has('main')) fail('missing main')

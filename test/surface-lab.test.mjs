@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Updated wetness checks for packed fields.
 // Added browser-independent checks for framing, travel and live controls.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -109,6 +110,10 @@ test('real plots support the probe, bank and reversible weather without rebuildi
       const loose = gMap.value.image.data[0], dust = gMask?.value?.image.data[3]
       set(1, 1)
       assert.equal(gWet.value, 1)
+      if (!options.layers || name === 'Gravel') {
+        const map = gMap.value, raw = map.image.data[1]
+        assert.ok((map.type === T.HalfFloatType ? T.DataUtils.fromHalfFloat(raw) : raw / 255) >= .62, name)
+      }
       if (gWearAll) assert.equal(gWearAll.value, 1)
       else assert.ok(gMap.value.image.data[0] < loose)
       if (name === 'Encaustic carpet') assert.ok(gMask.value.image.data[3] < dust)

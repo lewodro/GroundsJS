@@ -3,16 +3,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified for lit leaf margins, branching veins and silt on pressed leaves.
 // Evaluate veins on the curled blade itself. Local coordinates stay attached
-// to the instance, while world-space pores break up repeated silhouettes.
+// to the instance, while pores follow the moving bed.
 export function grain(shader, laid = false) {
   const varying='varying vec3 vPiece, vBed; varying float vBlade, vPressed;\n'
-  const attributes=laid?'attribute vec3 leafState;\n':'attribute float blade;\n'
+  const attributes=laid?'#ifndef USE_INSTANCING\nattribute vec3 leafState;\n#endif\n':'attribute float blade;\n'
   const piece=laid ? `
-    vPiece=vec3(uv.x,leafState.z,uv.y);
     #ifdef USE_INSTANCING
+      // Instanced moss shoots share this material with pressed leaves.
+      vPiece=vec3(uv.x,0.,uv.y);
       vBlade=4.;
       vPressed=0.;
     #else
+      vPiece=vec3(uv.x,leafState.z,uv.y);
       vBlade=leafState.y;
       vPressed=leafState.x;
     #endif` : `
@@ -29,9 +31,9 @@ export function grain(shader, laid = false) {
     '#include <begin_vertex>', `#include <begin_vertex>
     ${piece}
     #ifdef USE_INSTANCING
-      vBed=(modelMatrix*instanceMatrix*vec4(position,1.)).xyz;
+      vBed=(instanceMatrix*vec4(position,1.)).xyz;
     #else
-      vBed=(modelMatrix*vec4(position,1.)).xyz;
+      vBed=position;
     #endif`)
   shader.fragmentShader=varying+`
     float speck(vec2 p){

@@ -1,9 +1,31 @@
+// Added a regression test for large display grids.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { compareDepth } from '../../examples/flow/compare.js'
 import { axis, gully, populate } from '../../examples/flow/gully.js'
 import { contactMap } from '../../src/flow/contact.js'
 import { createFlow } from '../../src/flow/index.js'
+import { createFlowView } from '../../src/flow/view.js'
+import { PlaneGeometry } from 'three'
+
+test('a 1024 cell flow cannot allocate a 4096 by 4096 display mesh', () => {
+  const f = createFlow({ resolution: 32, size: 6, capacity: 4 })
+  const renderer = { extensions: { has: () => true } }
+  // Stop before Three allocates any large arrays, even on regression.
+  const stop = new Error('recorded the display lattice')
+  let grid
+  Object.defineProperty(PlaneGeometry.prototype, 'parameters', {
+    configurable: true,
+    set(p) {
+      if (p.width === 6) { grid = p; throw stop }
+      Object.defineProperty(this, 'parameters', { value: p, writable: true })
+    },
+  })
+  try { assert.throws(() => createFlowView(f, renderer, 1024), error => error === stop) }
+  finally { delete PlaneGeometry.prototype.parameters }
+  assert.equal(grid.widthSegments, 1024)
+  assert.equal(grid.heightSegments, 1024)
+})
 
 test('depth diagnostics distinguish nearest-texel aliasing from real error', () => {
   const f = createFlow({ resolution: 3, size: 2 })

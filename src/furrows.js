@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Changed mask lifetime to follow the host material.
 import { DataTexture, LinearFilter, RedFormat, Vector2, Vector3, Vector4 } from 'three'
 import { HASH_GLSL } from './hash.js'
 
@@ -43,6 +44,8 @@ export function ploughMaterial(material, { bearing = 0, width = 17, centre = [0,
     return material
   }
   fields.set(material, uniforms)
+  // The host owns the latest mask, including replacements.
+  material.addEventListener('dispose', () => uniforms.fieldMask.value?.dispose())
   const before = material.onBeforeCompile, key = material.customProgramCacheKey, masked = () => uniforms.fieldMask.value !== null
   material.onBeforeCompile = (shader, renderer) => {
     before.call(material, shader, renderer)

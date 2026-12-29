@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Updated the wetness and wear controls for packed field textures.
 // Camera marks are in metres, relative to the feature under inspection.
 import * as T from 'three'
 import { createGrounds } from '../src/height.js'
@@ -133,6 +134,9 @@ export function conditions(ground, field) {
   const dust = !legacy && !field && !layer.maps && !layer.glsl.includes('gWear')
   const map = loose ? gMap.value : dust ? gMask.value : null
   const base = map?.image.data.slice()
+  const half = map?.type === T.HalfFloatType
+  const read = half ? T.DataUtils.fromHalfFloat : v => v / 255
+  const pack = half ? T.DataUtils.toHalfFloat : v => Math.round(255 * v)
   return (wet, wear) => {
     ground.setWetness(wet)
     ground.setWear?.(wear)
@@ -141,8 +145,8 @@ export function conditions(ground, field) {
     const { data } = map.image
     for (let i = 0; i < data.length; i += 4) {
       if (loose) {
-        if (legacy) data[i] = base[i] * (1 - .68 * wear)
-        data[i + 1] = Math.min(1, base[i + 1] + .63 * wet)
+        if (legacy) data[i] = pack(read(base[i]) * (1 - .68 * wear))
+        data[i + 1] = pack(Math.min(1, read(base[i + 1]) + .63 * wet))
       } else data[i + 3] = base[i + 3] * (1 - wear) ** 2
     }
     map.needsUpdate = true

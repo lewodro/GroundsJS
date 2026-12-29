@@ -1,7 +1,8 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
-import { Color, Group, Mesh, MeshStandardMaterial, Vector2, Vector3, Vector4 } from 'three'
+// Changed the lawn map to keep its signed distance in a filterable format.
+import { Color, Group, HalfFloatType, Mesh, MeshStandardMaterial, Vector2, Vector3, Vector4 } from 'three'
 import { createBlades } from './blades.js'
 import { contactField } from './contacts.js'
 import { createGrounds } from './height.js'
@@ -9,7 +10,7 @@ import { coverMap, fieldMap } from './material.js'
 import { buildMesh, LAWN_HEIGHT } from './mesh.js'
 import { QUALITY } from './quality.js'
 import { createPlants, createStones } from './scatter.js'
-import { patchGround } from './shading.js'
+import { localSun, patchGround } from './shading.js'
 import { swellNoise } from './surfaces/base.js'
 import { noiseTexture } from './textures.js'
 
@@ -27,9 +28,10 @@ export function createGround({ grounds = createGrounds(), size = [10, 10], centr
   if (!(rough >= 0 && rough <= 0.2 && spill >= 0)) throw new RangeError('Invalid lawn edge')
   const lawn = outline && ragged(outline, rough)
   // Looseness, damp, contact and distance to the lawn
-  const x0 = centre[0] - size[0] / 2, z0 = centre[1] - size[1] / 2, info = fieldMap(size, centre, (x, z) => { const d = lawn ? lawn(x, z) : 9; return [clamp(isLoose(x, z) + 0.35 * Math.max(0, 1 - Math.abs(d) / 0.9)), clamp(isDamp(x, z)), 0, Math.min(9, d)] })
+  const x0 = centre[0] - size[0] / 2, z0 = centre[1] - size[1] / 2, info = fieldMap(size, centre, (x, z) => { const d = lawn ? lawn(x, z) : 9; return [clamp(isLoose(x, z) + 0.35 * Math.max(0, 1 - Math.abs(d) / 0.9)), clamp(isDamp(x, z)), 0, Math.min(9, d)] }, 0.1, 1024, HalfFloatType)
   const looseAt = (x, z) => info.get(x, z, 0), setContacts = list => info.fill(2, contactField(list)); setContacts(contacts)
   const uniforms = { gGravel: { value: textures.gravel }, gGravelN: { value: textures.gravelNormal }, gLawn: { value: textures.lawn }, gNoise: { value: noise }, gMap: { value: info.texture }, gBox: { value: new Vector4(x0, z0, size[0], size[1]) }, gSun: { value: sun.clone().normalize() }, gTint: { value: new Color(tint) }, gWet: { value: wetness }, gStones: { value: 0 }, gSpill: { value: spill }, gPatch: { value: clamp(patches) }, gCover: { value: null }, gCoverRange: { value: new Vector2(0, 1) }, gTime: { value: 0 } }
+  const setSun = localSun(group, uniforms.gSun)
   const rise = d => { const k = clamp(-d / 0.35); return bedHeight * k * (2 - k) }
   const inHole = (x, z) => !!hole && hole(x, z) < 0, isLawn = (x, z) => !!lawn && lawn(x, z) < 0, isBed = (x, z) => isLawn(x, z) && !!bed && bed(x, z) < 0
   const mesh = new Mesh(buildMesh({ size, centre, cell, grounds, lawn, bed, hole, bedHeight, holeDepth }), null); mesh.receiveShadow = true; mesh.name = 'grounds-surface'; group.add(mesh)
@@ -51,9 +53,9 @@ export function createGround({ grounds = createGrounds(), size = [10, 10], centr
     get quality() { return level },
     /** Height of the walkable surface in metres, or null above a hole and outside the ground. */
     at(x, z) { if (x < x0 || z < z0 || x > x0 + size[0] || z > z0 + size[1] || inHole(x, z)) return null; return grounds.at(x, z) + (isLawn(x, z) ? LAWN_HEIGHT + (isBed(x, z) ? rise(bed(x, z)) : 0) : 0) },
-    setSun(direction) { uniforms.gSun.value.copy(direction).normalize() },
+    setSun,
     setWetness(value) { uniforms.gWet.value = clamp(value) },
-    update(camera, seconds = 0) { uniforms.gTime.value = seconds; blades?.update(camera) },
+    update(camera, seconds = 0) { setSun(); uniforms.gTime.value = seconds; blades?.update(camera) },
     dispose() { mesh.geometry.dispose(); mesh.material.dispose(); info.texture.dispose(); covered?.dispose(); noise.dispose(); blades?.dispose(); stones?.dispose(); plants?.dispose(); group.removeFromParent() }
   }
 }

@@ -102,7 +102,9 @@ lab.summary()
 
 Choose the width `size` in metres and the sampling density at construction. The default 12 m window uses 512 samples per side at `high`, 384 at `medium` and 256 at `low`. A custom `resolution` must be a multiple of 32 between 128 and 1024. Narrower cells resolve tread blocks better. All levels retain the same shading and simulation rules. Lower levels also draw fewer loose chunks. Choose a cell smaller than about a quarter of the narrowest contact.
 
-Use `setSun(direction, direct?, ambient?)` to match the scene. The direction points towards the sun. Direct and ambient colours are linear light multipliers when supplied as Three.js colours. Shadow maps from the scene shade the bed. The shader estimates local occlusion from neighbouring heights. The group uses world coordinates and should have an identity transform. The mesh holds grid addresses for vertex displacement, so use `at` for support instead of a CPU raycast on its buffer geometry.
+Use `setSun(direction, direct?, ambient?)` to match the scene. The direction points towards the sun. By default the first directional light supplies the direct colour. Ambient light and the first hemisphere light supply the sky colour. Passing either colour overrides that term. Three.js colours are linear light multipliers. Shadow maps from the scene shade the bed. The shader estimates local occlusion from neighbouring heights.
+
+You can move and turn the upright group at unit scale. `update(camera)` follows the camera in group coordinates, including a parented camera. Give `move`, stamps and support queries in those same [local coordinates](API.md#placement-and-precision). The mesh holds grid addresses for vertex displacement, so use `at` for support instead of a CPU raycast on its buffer geometry.
 
 ## Simulation
 

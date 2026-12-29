@@ -12,8 +12,12 @@ import {
   ClampToEdgeWrapping,
   Color,
   DataTexture,
+  DataUtils,
   FloatType,
+  HalfFloatType,
   LinearFilter,
+  NearestFilter,
+  UnsignedByteType,
   MeshStandardMaterial,
   RGBAFormat,
   Vector2,
@@ -53,12 +57,15 @@ export function readLayers(layers) {
     return { surface, mask: i ? o.mask : null, tint, angle, scale, cos: Math.cos(angle), sin: Math.sin(angle) }
   })
 }
-/** World point in the frame of a layer. */
-export const toLayer = (l, x, z) => [(x * l.cos + z * l.sin) / l.scale, (z * l.cos - x * l.sin) / l.scale]
+/** Sample a layer without allocating a coordinate pair at each point. */
+export function atLayer(l, x, z, sample, owner = l.surface) {
+  return sample.call(owner, (x * l.cos + z * l.sin) / l.scale, (z * l.cos - x * l.sin) / l.scale)
+}
 
 export { chunk as surfaceChunks }
 function chunk(layers) {
-  const list = layers.flatMap((l, i) => (l.surface.paint ? [`uniform sampler2D gBake${i};`] : [])),
+  const list = layers.map((l, i) => `uniform vec3 gFrame${i}, gLayerTint${i};` +
+      (l.surface.paint ? ` uniform sampler2D gBake${i};` : '')),
     add = (s) => {
       if (s && !list.includes(s)) list.push(s)
     }
@@ -70,27 +77,40 @@ function chunk(layers) {
   }
   return list.join('\n')
 }
+
+// The atlas follows the patch. Turn its slope into layer coordinates before
+// adding local grain, then return the combined slope to the ground once.
+export function sampleLayer(surface, i, point = 'p') {
+  const name = surface.shader ?? surface.name
+  const bake = surface.paint
+    ? `readBake(gBake${i},p,${num(surface.relief)}*frame.z); bakedSlope = R*bakedSlope;`
+    : ''
+  return `{
+    vec3 frame = gFrame${i};
+    mat2 R = mat2(frame.x, -frame.y, frame.y, frame.x);
+    ${bake}
+    gDx = R*wx/frame.z; gDy = R*wy/frame.z; gFp = fp/frame.z;
+    gV = vec3(R*V.xz, V.y).xzy; gSunL = vec3(R*gSun.xz, gSun.y).xzy;
+    ${name}Surface(R*${point}/frame.z, t);
+    t.slope = t.slope*R; t.depth *= frame.z;
+    gDx = wx; gDy = wy; gFp = fp; gV = V; gSunL = gSun;
+  }`
+}
+
 function main(layers, state, upOnly, extra, tracks, weather, caps) {
-  const finish = ({ surface, tint }) =>
-      (tracks && surface.family === 'loose' && !surface.maps ? ' tracks(t);' : '') +
-      (tint ? ` t.colour *= vec3(${tint.map(num).join(', ')});` : ''),
-    call = (layer) => {
-      const { surface, scale } = layer
-      if (!surface.paint) return body(layer) + finish(layer)
-      return (
-        `gDx=wx; gDy=wy; gFp=fp; gV=V; readBake(gBake${layers.indexOf(layer)},p,${num(surface.relief * scale)}); ${surface.name}Surface(mat2(${num(layer.cos)},${num(-layer.sin)},${num(layer.sin)},${num(layer.cos)})*p/${num(scale)},t); t.depth *= ${num(scale)};` +
-        finish(layer)
-      )
-    }
-  const body = ({ surface, cos, sin, scale }) =>
-    surface.world
-      ? `gDx = wx; gDy = wy; gFp = fp; gV = V; gSunL = gSun; gLit = 1.; gAo = 1.; ${surface.shader ?? surface.name}Surface(p, t); if (t.wets < .5 || ${!!surface.maps}) { t.ao = gAo; t.lit = gLit; }`
-      : `{ const mat2 R = mat2(${num(cos)}, ${num(-sin)}, ${num(sin)}, ${num(cos)}); gDx = R*wx/${num(scale)}; gDy = R*wy/${num(scale)}; gFp = fp/${num(scale)}; gV = vec3(R*V.xz, V.y).xzy; gSunL = vec3(R*gSun.xz, gSun.y).xzy; ${surface.shader ?? surface.name}Surface(R*p/${num(scale)}, t); t.slope = t.slope*R; }`
+  function call({ surface }, i) {
+    const finish = (tracks && surface.family === 'loose' && !surface.maps ? ' tracks(t);' : '') +
+      ` t.colour *= gLayerTint${i};`
+    const name = surface.shader ?? surface.name
+    if (surface.world)
+      return `gDx = wx; gDy = wy; gFp = fp; gV = V; gSunL = gSun; gLit = 1.; gAo = 1.; ${name}Surface(p, t); if (t.wets < .5 || ${!!surface.maps}) { t.ao = gAo; t.lit = gLit; }` + finish
+    return sampleLayer(surface, i) + finish
+  }
   const over = layers
     .slice(1)
     .map(
       (l, k) => `
-    { float m = mask[${k}]; if (m > .002) { Surface t = blank; ${call(l)}
+    { float m = mask[${k}]; if (m > .002) { Surface t = blank; ${call(l, k + 1)}
       // The upper layer settles into the low parts of the lower one first
       float a = clamp((m + (clamp(-s.depth/${num(Math.max(0.004, layers[k].surface.relief ?? 0.004))}, 0., 1.) - .5 + (edge.g - .5)*.9)*2.*m*(1. - m) - .5)/.16 + .5, 0., 1.);
       ${layers[k].surface.name === 'lawn' && l.surface.name === 'rammedEarth' ? 'a=smoothstep(.32,.68,m+(.7*edge.g+.3*gTex(p*3.1,3.1).b-.5)*3.1*m*(1.-m));' : ''}
@@ -100,8 +120,8 @@ function main(layers, state, upOnly, extra, tracks, weather, caps) {
       s.colour = mix(s.colour, t.colour, a); s.slope = mix(s.slope, t.slope, a); s.rough = mix(s.rough, t.rough, a); s.metal = mix(s.metal, t.metal, a); s.ao = mix(s.ao, t.ao, a); s.lit = mix(s.lit, t.lit, a); s.depth = mix(s.depth, t.depth, a); s.pores = mix(s.pores, t.pores, a); s.wets = mix(s.wets, t.wets, a); } }`,
     )
     .join('')
-  return /* glsl */ `{ vec3 wn = inverseTransformDirection(normal, viewMatrix); vec2 p = gWp.xz, wx = dFdx(p), wy = dFdy(p); ${upOnly ? 'if (wn.y > .6)' : ''} {
-    float fx = length(wx), fy = length(wy), fp = min(max(fx, fy), 4.*min(fx, fy)); vec3 V = normalize(cameraPosition - gWp); gDx = wx; gDy = wy; gFp = fp; gDist = distance(cameraPosition, gWp); vec4 info = texture2D(gMap, (p - gBox.xy)/gBox.zw); gI = info.rgb;
+  return /* glsl */ `{ mat3 basis = mat3(${state ? 'modelViewMatrix' : 'viewMatrix'}); vec3 wn = normalize(normal*basis); vec2 p = gWp.xz, wx = dFdx(p), wy = dFdy(p); ${upOnly ? 'if (wn.y > .6)' : ''} {
+    float fx = length(wx), fy = length(wy), fp = min(max(fx, fy), 4.*min(fx, fy)); vec3 V = normalize(vViewPosition)*basis; gDx = wx; gDy = wy; gFp = fp; gDist = length(vViewPosition); vec4 info = texture2D(gMap, (p - gBox.xy)/gBox.zw); gI = info.rgb;
     vec3 edge = gTex(p*.9, .9), spot = gTex(p*.23 + .4, .23); gWear = clamp(gWearAll*2.*info.a, 0., 1.);${tracks ? ' trackStart(p, wx, wy);' : ''}
     const Surface blank = Surface(vec3(.5), vec2(0.), 1., 0., 1., 1., 0., .5, 1.); Surface s = blank; ${layers.length > 1 || extra ? 'vec4 mask = texture2D(gMask, (p - gBox.xy)/gBox.zw);' : ''}
     ${layers.length > 1 && layers[0].surface.name === 'fieldConcrete' ? `
@@ -110,7 +130,7 @@ function main(layers, state, upOnly, extra, tracks, weather, caps) {
     if(gState.x<-.5) mask.rg=vec2(0.);
     bakedPixel=vec4(0.);
     if(mask.r<.999)` : ''}
-    { Surface t = blank; ${call(layers[0])} s = t; }${over}
+    { Surface t = blank; ${call(layers[0], 0)} s = t; }${over}
 #ifdef THATCH
     // Fine stems pressed into the bed survive on the flanks, thinning
     // out where the next wheel rolls over the same ground.
@@ -219,13 +239,13 @@ ${
     // Match the wall coordinates used for growth and grit in weather.
     vec3 facet=abs(normalize(cross(dFdx(gWp),dFdy(gWp))));
     reliefNormal=mix(reliefNormal,(facet.x>facet.z ? vec3(0.,s.slope.y,s.slope.x) : reliefNormal.xzy),1.-smoothstep(.39,.89,min(wn.y,facet.y)));
-    reliefNormal-=wn*dot(wn,reliefNormal);
 #endif
-    diffuseColor.rgb = s.colour; roughnessFactor = clamp(s.rough, .05, 1.); metalnessFactor = s.metal; normal = normalize((viewMatrix*vec4(normalize(wn + reliefNormal), 0.)).xyz); } }`
+    reliefNormal-=wn*dot(wn,reliefNormal);
+    diffuseColor.rgb = s.colour; roughnessFactor = clamp(s.rough, .05, 1.); metalnessFactor = s.metal; normal = normalize(basis*(wn + reliefNormal)); } }`
 }
 
-/** Floating point map over a rectangle, filled from four functions. */
-export function fieldMap(size, centre, read, step = 0.1, limit = 1024) {
+/** Keep float32 CPU samples. Only the upload uses the field's storage format. */
+export function fieldMap(size, centre, read, step = 0.1, limit = 1024, type = UnsignedByteType) {
   const W = Math.max(1, Math.min(limit, Math.ceil(size[0] / step))),
     H = Math.max(1, Math.min(limit, Math.ceil(size[1] / step))),
     data = new Float32Array(W * H * 4),
@@ -234,8 +254,12 @@ export function fieldMap(size, centre, read, step = 0.1, limit = 1024) {
   for (let j = 0; j < H; j++)
     for (let i = 0; i < W; i++)
       data.set(read(x0 + ((i + 0.5) * size[0]) / W, z0 + ((j + 0.5) * size[1]) / H), (j * W + i) * 4)
-  const t = new DataTexture(data, W, H, RGBAFormat, FloatType)
-  t.minFilter = t.magFilter = LinearFilter
+  const pack = type === HalfFloatType ? DataUtils.toHalfFloat : v => Math.round(255 * clamp(v))
+  const pixels = type === FloatType ? data :
+    type === HalfFloatType ? new Uint16Array(data.length) : new Uint8Array(data.length)
+  if (pixels !== data) for (let k = 0; k < data.length; k++) pixels[k] = pack(data[k])
+  const t = new DataTexture(pixels, W, H, RGBAFormat, type)
+  t.minFilter = t.magFilter = type === FloatType ? NearestFilter : LinearFilter
   t.wrapS = t.wrapT = ClampToEdgeWrapping
   t.needsUpdate = true
   const cell = (x, z) =>
@@ -245,8 +269,11 @@ export function fieldMap(size, centre, read, step = 0.1, limit = 1024) {
   /** Rewrites one channel, for contacts of models that load later. */
   const fill = (channel, one) => {
     for (let j = 0; j < H; j++)
-      for (let i = 0; i < W; i++)
-        data[(j * W + i) * 4 + channel] = one(x0 + ((i + 0.5) * size[0]) / W, z0 + ((j + 0.5) * size[1]) / H)
+      for (let i = 0; i < W; i++) {
+        const k = (j * W + i) * 4 + channel
+        data[k] = one(x0 + ((i + 0.5) * size[0]) / W, z0 + ((j + 0.5) * size[1]) / H)
+        if (pixels !== data) pixels[k] = pack(data[k])
+      }
     t.needsUpdate = true
   }
   // Match linear filtering at texel centres, including the clamped outer rim.
@@ -355,7 +382,7 @@ export function createSurfaceMaterial({
           )
         : null,
     noise = noiseTexture(list[0].surface.name === 'campSoil' ? 128 : 256),
-    track = tracks ? fieldMap(area, centre, trackField(tracks)) : null
+    track = tracks ? fieldMap(area, centre, trackField(tracks), 0.1, 1024, FloatType) : null
   const uniforms = {
     gTrack: { value: track?.texture ?? null },
     gGravel: { value: textures?.gravel ?? null },
@@ -386,22 +413,22 @@ export function createSurfaceMaterial({
     bakes.push(value)
   }
   list.forEach((l, i) => {
+    uniforms['gFrame' + i] = { value: new Vector3(l.cos, l.sin, l.scale) }
+    uniforms['gLayerTint' + i] = { value: new Vector3(...(l.tint ?? [1, 1, 1])) }
     if (!l.surface.paint) return
     const value = bakeLayer(l, area, centre)
     uniforms['gBake' + i] = { value }
     bakes.push(value)
   })
-  let capsMap
   if (caps) {
     const [x, z, w, h] = caps.box
-    capsMap = fieldMap([w, h], [x + w / 2, z + h / 2], caps, 0.0015, 1280)
-    uniforms.gCaps = { value: capsMap.texture }
+    uniforms.gCaps = { value: fieldMap([w, h], [x + w / 2, z + h / 2], caps, 0.0015, 1280, HalfFloatType).texture }
     uniforms.gCapBox = { value: new Vector4(...caps.box) }
   }
   // Sample the drainage catchment once. Adjacent climate samples reuse the
   // same elevations for slope and basin tests instead of re-evaluating the terrain.
   const catchment =
-    weather && area[0] * area[1] > 36 && fieldMap(area, centre, (x, z) => [height(x, z), 0, 0, 0], 0.052)
+    weather && area[0] * area[1] > 36 && fieldMap(area, centre, (x, z) => [height(x, z), 0, 0, 0], 0.052, 1024, FloatType)
   const elevation = catchment ? (x, z) => catchment.sample(x, z, 0) : height
   const climate =
     weather && fieldMap(area, centre, weatherField(weather, info, wear, elevation, area, centre), 0.035, 256)
@@ -418,7 +445,7 @@ export function createSurfaceMaterial({
           const u = Math.min(atlas.width - 1, Math.floor(((x - centre[0]) / area[0] + 0.5) * atlas.width))
           const v = Math.min(atlas.height - 1, Math.floor(((z - centre[1]) / area[1] + 0.5) * atlas.height))
           depth -= (weight * atlas.data[4 * (v * atlas.width + u) + 3] * l.surface.relief * l.scale) / 255
-        } else depth += weight * l.surface.depth(...toLayer(l, x, z)) * l.scale
+        } else depth += weight * atLayer(l, x, z, l.surface.depth) * l.scale
       }
       remaining -= weight
     }
@@ -456,6 +483,7 @@ export function createSurfaceMaterial({
       ),
       0.008,
       640,
+      HalfFloatType,
     )
   if (weather?.litter) {
     const mix = weather.litterMix
@@ -498,10 +526,11 @@ export function createSurfaceMaterial({
     .filter(Boolean)
     .map((name) => '\n#define ' + name + '\n')
     .join('')
-  const body = (thatch ? 'uniform sampler2D gThatch;\n' : '') + chunk(list),
+  const body = (state ? 'uniform mat4 modelViewMatrix;\n' : '') +
+      (thatch ? 'uniform sampler2D gThatch;\n' : '') + chunk(list),
     code = main(list, state, upOnly, dusty, !!track, weather, caps)
   material.customProgramCacheKey = () =>
-    `grounds-surfaces-${defines}-${level}-${state}-${!!covered}-${!!weather?.litter}-${code}`
+    `grounds-surfaces-${defines}-${level}-${state}-${!!covered}-${!!weather?.litter}-${body}-${code}`
   material.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uniforms)
     s.vertexShader = s.vertexShader
@@ -515,7 +544,8 @@ export function createSurfaceMaterial({
       )
       .replace(
         '#include <project_vertex>',
-        '#include <project_vertex>\n{ vec4 q = vec4(transformed, 1.);\n#ifdef USE_BATCHING\n q = batchingMatrix*q;\n#endif\n#ifdef USE_INSTANCING\n q = instanceMatrix*q;\n#endif\n gWp = (modelMatrix*q).xyz; }',
+        state ? '#include <project_vertex>\ngWp = transformed;' :
+          '#include <project_vertex>\n{ vec4 q = vec4(transformed, 1.);\n#ifdef USE_BATCHING\n q = batchingMatrix*q;\n#endif\n#ifdef USE_INSTANCING\n q = instanceMatrix*q;\n#endif\n gWp = (modelMatrix*q).xyz; }',
       )
     s.fragmentShader = s.fragmentShader
       .replace(
@@ -571,7 +601,7 @@ export function createSurfaceMaterial({
     },
     dispose() {
       for (const t of bakes) t.dispose()
-      capsMap?.texture.dispose()
+      uniforms.gCaps?.value.dispose()
       deposit?.texture.dispose()
       climate?.texture.dispose()
       material.dispose()

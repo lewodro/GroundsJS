@@ -5,7 +5,6 @@
 import { InstancedInterleavedBuffer, MeshStandardNodeMaterial, WebGPUCoordinateSystem } from 'three/webgpu'
 import * as T from 'three/tsl'
 import { HASH_GLSL } from '../hash.js'
-import { grain } from '../litter/grain.js'
 import { readRecipe } from './recipe.js'
 import { stage } from './graph.js'
 
@@ -31,22 +30,20 @@ const converted = new WeakMap()
 
 function collect(source) {
   const shader = { uniforms: {}, vertexShader: vertex, fragmentShader: fragment }
-  // createLitter installs grain directly. WebGLRenderer passes the renderer
-  // as the second argument, so the existing hook takes its laid branch.
-  if (source.onBeforeCompile === grain) grain(shader, true)
-  else source.onBeforeCompile(shader)
+  source.onBeforeCompile(shader)
   // positionWorld already includes displacement, batching and instancing.
   // Never apply the instance matrix a second time to that position.
   let v = shader.vertexShader
     .replace(/\{\s*vec4 q = vec4\(transformed, 1\.\);[^{}]*gWp = \(modelMatrix\*q\).xyz; \}/, '')
-    .replace('gWp = (modelMatrix*vec4(position, 1.)).xyz;', '')
-    .replace('vec4 pavePoint = vec4(transformed, 1.);', '')
-    .replace('pavePoint = instanceMatrix * pavePoint;', '')
-    .replace('vPave = (modelMatrix * pavePoint).xyz;', '')
     // Floating debris has already applied its instance transform when
     // fitting to the surface. Three supplies the view and projection.
     .replace(/mvPosition=modelViewMatrix\*mvPosition;\s*gl_Position=projectionMatrix\*mvPosition;/, '')
     .replace(anchors, '')
+  if (v.includes('vPave = (modelMatrix * pavePoint).xyz;')) {
+    v = v.replace('vec4 pavePoint = vec4(transformed, 1.);', '')
+      .replace('pavePoint = instanceMatrix * pavePoint;', '')
+      .replace('vPave = (modelMatrix * pavePoint).xyz;', '')
+  }
   // Declare the fitted position on the outer stack. Writing positionLocal
   // only inside the guards lets Three initialize it again from the raw
   // template before projection. Culled instances keep a zero-area triangle.
@@ -73,7 +70,8 @@ function parse({ uniforms, v, f }, instanced, sun) {
   const lights = marker('groundLights'), output = marker('groundOutput')
   if (lights < 0 || output < lights) throw new Error('GroundsJS nodes: missing material stage')
   return {
-    uniforms, vs, fs, surface: body.slice(0, lights),
+    uniforms, vs, fs, localGround: v.includes('gWp = transformed;') || v.includes('vPave = pavePoint.xyz;'),
+    surface: body.slice(0, lights),
     lights: body.slice(lights + 1, output), output: body.slice(output + 1),
     matrix: /\binstanceMatrix\b/.test(v) && instanced, depth: f.includes('gl_FragDepth'),
   }
@@ -90,11 +88,11 @@ export function instanceMatrix(object) {
   return T.mat4(...columns)
 }
 
-export function connections(vs) {
+export function connections(vs, localGround = false) {
   const varyings = Object.create(null)
   for (const { storage, type, name } of vs.globals) {
     if (storage !== 'varying') continue
-    varyings[name] = name === 'gWp' || name === 'vPave' ? T.positionWorld : T.varyingProperty(type, 'ground_' + name)
+    varyings[name] = !localGround && (name === 'gWp' || name === 'vPave') ? T.positionWorld : T.varyingProperty(type, 'ground_' + name)
   }
   return varyings
 }
@@ -146,7 +144,9 @@ class GroundMaterial extends MeshStandardNodeMaterial {
     const key = Number(instanced) + (sun ? 2 : 0)
     if (!recipes.has(key)) recipes.set(key, parse(statements, instanced, sun))
     const recipe = recipes.get(key)
-    frames.set(builder, { ...recipe, sun, varyings: connections(recipe.vs) })
+    // Keep the ground and its details in the same camera-relative frame.
+    builder.context.modelViewMatrix ??= T.highpModelViewMatrix
+    frames.set(builder, { ...recipe, sun, varyings: connections(recipe.vs, recipe.localGround) })
     super.setup(builder)
   }
 
@@ -157,9 +157,6 @@ class GroundMaterial extends MeshStandardNodeMaterial {
       uv: builder.geometry.hasAttribute('uv') ? T.attribute('uv', 'vec2') : T.vec2(0),
       instanceMatrix: matrix ? instanceMatrix(builder.object) : null,
       stoneState: builder.geometry.hasAttribute('stoneState') ? T.attribute('stoneState', 'vec2') : T.vec2(0),
-      // Only pressed weather deposits supply leafState. The default GL
-      // value for an unbound vec3 input on the shared litter hook is zero.
-      leafState: builder.geometry.hasAttribute('leafState') ? T.attribute('leafState', 'vec3') : T.vec3(0),
     }, { texture2D: (tex, uv) => tex.sample(uv).level(T.float(0)) })
     program.run()
     if (Object.hasOwn(program.scope, 'objectNormal')) T.normalLocal.assign(program.scope.objectNormal)

@@ -12,7 +12,6 @@ import { createPaving as pave, createPavingMaterial as pavingMaterial } from '..
 import { buildPath as path, layRoad as lay } from '../paths/index.js'
 import { createStoneField as stones } from '../stone-field.js'
 import { createLitter as litter } from '../litter/index.js'
-import { grain } from '../litter/grain.js'
 
 export { getSurface, registerSurface, surfaceNames } from '../surfaces/index.js'
 export { loadTextures } from '../textures.js'
@@ -139,7 +138,7 @@ export function createLitter(options) {
   // owns its wet tint and roughness, in addition to the substrate uniforms.
   let pieces
   result.group.traverse(object => {
-    if (!pieces && object.isMesh && sourceOf(object.material).onBeforeCompile === grain) pieces = object.material
+    if (!pieces && object.isMesh && object.geometry.hasAttribute('blade')) pieces = object.material
   })
   if (pieces) {
     const wet = result.setWetness, source = sourceOf(pieces)

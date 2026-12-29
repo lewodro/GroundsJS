@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Changed the growth threshold to use decoded deposit values.
 import * as T from 'three'
 import { hash4 } from '../src/hash.js'
 import { swellNoise } from '../src/surfaces/base.js'
@@ -133,7 +134,7 @@ export function wool(ground,size){
     const [a,b,c,d]=hash4(i,0,4110)
     const x=span*(a-.5),z=span*(b-.49)
     const k=Math.floor((z/size+.5)*map.height)*map.width+Math.floor((x/size+.5)*map.width)
-    if(map.data[k*4]<.36+.32*d) continue
+    if(T.DataUtils.fromHalfFloat(map.data[k*4])<.36+.32*d) continue
     const y=lip(x,z)
     const slope=(lip(x,z+.022)-y)/.022
     const wind=swellNoise(4*x,6*z,142)

@@ -106,6 +106,20 @@ test('equal recipes emit the same programs and keep their own live texture bindi
   } finally { a.dispose(); b.dispose() }
 })
 
+test('layer transforms and tints share shader programs across tiles and clones', () => {
+  const layers = ['slabs', { surface: 'slabs', angle: .37, scale: 2, tint: [.6, .7, .8] }]
+  const [a, b] = layers.map(layer => nodes.createSurfaces({ size: [.5, .5], layers: [layer] }))
+  const copy = a.mesh.clone()
+  copy.material = a.mesh.material.clone()
+  try {
+    for (const backend of ['webgl', 'webgpu']) {
+      const builds = [a.mesh, b.mesh, copy].map(m => build(m, backend))
+      assert.equal(new Set(builds.map(b => b.fragment)).size, 1)
+      assert.equal(new Set(builds.map(b => b.vertex)).size, 1)
+    }
+  } finally { a.dispose(); b.dispose(); copy.material.dispose() }
+})
+
 test('honeycomb recomputes distance and radius per site in the GL search', () => {
   const ground = nodes.createSurfaces({ size: [0.6, 0.6], layers: ['honeycombRock'] })
   try {
@@ -195,6 +209,29 @@ test('detached rock finishes follow quality and cover changes', () => {
     g.setCover(null)
     assert.equal(build(chip).fragment.length, low.length)
   } finally { g.dispose() }
+})
+
+test('unsupported early returns cannot fall through in custom surface functions', () => {
+  const geo = new PlaneGeometry()
+  for (const body of [
+    'if(x>0.) return 1.; else return 0.;',
+    'if(x>0.) { if(x>.5) return 1.; }',
+    'for(int i=0;i<2;i++){ if(x>float(i)) return 1.; }',
+    '{ if(x<0.) return 1.; }',
+    'if(x>.1){ return 1.; x=0.; }',
+  ]) {
+    const surface = {
+      name: 'early', step: { kind: 'stone', material: 'stone', hard: true }, depth: () => 0,
+      pars: 'float choose(float x){' + body + 'return .5;}',
+      glsl: 'void earlySurface(vec2 p,inout Surface s){ s.colour=vec3(choose(p.x)); }',
+    }
+    const g = nodes.createSurfaceMaterial({ layers: [{ surface }] })
+    try {
+      for (const backend of ['webgl', 'webgpu'])
+        assert.throws(() => build(new Mesh(geo, g.material), backend), /unsupported return.*choose/)
+    } finally { g.dispose() }
+  }
+  geo.dispose()
 })
 
 test('custom surfaces use supported operations or fail with a named diagnostic', () => {
