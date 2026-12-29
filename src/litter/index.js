@@ -6,6 +6,7 @@ import { grain } from './grain.js'
 import { roots } from './roots.js'
 import { Color, DoubleSide, InstancedMesh, LOD, Matrix4, MeshStandardMaterial, Vector3 } from 'three'
 import { createSurfaces } from '../surfaces.js'
+import { ownerOf } from '../ownership.js'
 import { form, spineBend, forkAt, strawBend } from './forms.js'
 
 const beds = {
@@ -335,7 +336,7 @@ export function createLitter({bedType='autumn',seed=42,density=160,wind=0,pressu
   const {setContacts}=ground
   ground.setContacts=inputs=>setContacts([...inputs,contact])
   ground.setContacts(options.contacts??[])
-  const {dispose,setWetness,update}=ground
+  const {setWetness,update}=ground
   let lodScale=1
   ground.update=(camera,seconds)=>{
     update(camera,seconds)
@@ -351,7 +352,7 @@ export function createLitter({bedType='autumn',seed=42,density=160,wind=0,pressu
   }
   wet(ground.uniforms.gWet.value)
   ground.setWetness=v=>{setWetness(v);wet(ground.uniforms.gWet.value)}
-  ground.dispose=()=>{
+  ownerOf(ground.mesh.material).onRelease(()=>{
     for(const lod of levels){
       for(const child of lod.children) child.dispose()
       lod.removeFromParent()
@@ -359,7 +360,6 @@ export function createLitter({bedType='autumn',seed=42,density=160,wind=0,pressu
     for(const geo of shapes.values()) geo.dispose()
     releaseRoots?.()
     material.dispose()
-    dispose()
-  }
+  })
   return ground
 }

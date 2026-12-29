@@ -4,8 +4,7 @@
 // Modified for sprig displacement, litter hooks, instancing defines and GL loops.
 import { BufferAttribute, InstancedInterleavedBuffer, MeshStandardNodeMaterial, WebGPUCoordinateSystem } from 'three/webgpu'
 import * as T from 'three/tsl'
-import { shareFurrows } from '../furrows.js'
-import { HASH_GLSL } from '../hash.js'
+import { ownMaterial, ownerOf } from '../ownership.js'
 import { preferSun } from '../lighting.js'
 import { readRecipe } from './recipe.js'
 import { stage } from './graph.js'
@@ -44,8 +43,6 @@ const fragment = [
 ].join('\n')
 const anchors = /#include <(?:common|beginnormal_vertex|begin_vertex|project_vertex|color_fragment|alphamap_fragment|roughnessmap_fragment|metalnessmap_fragment|normal_fragment_begin|normal_fragment_maps|lights_fragment_end|aomap_fragment|opaque_fragment)>/g
 const frames = new WeakMap()
-const sources = new WeakMap()
-const converted = new WeakMap()
 
 function collect(source) {
   const shader = { uniforms: {}, vertexShader: vertex, fragmentShader: fragment }
@@ -71,10 +68,8 @@ function collect(source) {
       .replace('vec3 transformed = vec3(', 'transformed = vec3(')
       .replace('void main() {', 'void main() { vec3 transformed = vec3(0.);')
   }
-  let f = shader.fragmentShader.replace(anchors, '')
+  const f = shader.fragmentShader.replace(anchors, '')
     .replace('.5+.5*clip.z/clip.w', 'groundDepth(clip)')
-  // Both the optional furrow hook and the surface vocabulary use hash4.
-  if (f.indexOf(HASH_GLSL) !== f.lastIndexOf(HASH_GLSL)) f = f.replace(HASH_GLSL, '')
   return { uniforms: shader.uniforms, v, f }
 }
 
@@ -136,11 +131,12 @@ export function casterPosition(source) {
 }
 
 function copyInputs(material) {
-  const { normal, roughness, metalness } = sources.get(material)
+  const { normal, roughness, metalness, caster } = ownerOf(material)
   const copy = new MeshStandardNodeMaterial().copy(material)
   copy.normalNode = normal
   copy.roughnessNode = roughness
   copy.metalnessNode = metalness
+  copy.castShadowPositionNode = caster
   return copy
 }
 
@@ -148,12 +144,7 @@ class GroundMaterial extends MeshStandardNodeMaterial {
   clone() {
     // Keep the factory uniforms (and the caller's original node inputs),
     // but give the copy its own stack, properties and disposal listener.
-    const { source } = sources.get(this)
-    const raw = source.clone()
-    raw.onBeforeCompile = source.onBeforeCompile
-    raw.customProgramCacheKey = source.customProgramCacheKey
-    shareFurrows(source, raw)
-    return nodeMaterial(raw, copyInputs(this))
+    return nodeMaterial(ownerOf(this).clone(), copyInputs(this))
   }
 
   customProgramCacheKey() {
@@ -162,7 +153,7 @@ class GroundMaterial extends MeshStandardNodeMaterial {
   }
 
   setup(builder) {
-    const { statements, recipes } = sources.get(this)
+    const { statements, recipes } = ownerOf(this)
     const instanced = !!builder.object.isInstancedMesh
     let sun
     if (statements.f.includes('directionalLights[') && builder.lightsNode) {
@@ -197,7 +188,7 @@ class GroundMaterial extends MeshStandardNodeMaterial {
     super.setupDiffuseColor(builder)
     const frame = frames.get(builder)
     const { fs, uniforms, varyings, surface } = frame
-    const host = sources.get(this)
+    const host = ownerOf(this)
     this.normalNode.assign(T.subBuild(host.normal ?? T.materialNormal, 'NORMAL', 'vec3'))
     this.roughnessNode.assign(host.roughness ?? T.materialRoughness)
     this.metalnessNode.assign(host.metalness ?? T.materialMetalness)
@@ -262,68 +253,49 @@ class GroundMaterial extends MeshStandardNodeMaterial {
 }
 
 export function sourceOf(material) {
-  return sources.get(material)?.source ?? material
-}
-
-export function sharesLayers(material, uniforms) {
-  return !!uniforms.gWearAll && sources.get(material)?.statements.uniforms.gWearAll === uniforms.gWearAll
+  return ownerOf(material)?.source ?? material
 }
 
 export function refresh(material) {
-  const entry = sources.get(material)
-  if (!entry) return
+  const entry = ownerOf(material)
+  if (!entry?.node) return
   entry.statements = collect(entry.source)
   entry.recipes.clear()
   material.needsUpdate = true
 }
 
+export function validateHost(host) {
+  if (!host?.isMeshStandardMaterial || host.isMeshPhysicalMaterial)
+    throw new TypeError('GroundsJS nodes: material must be a standard material')
+  if (host.isNodeMaterial && (!host.isMeshStandardNodeMaterial || host.fragmentNode || host.vertexNode))
+    throw new TypeError('GroundsJS nodes: expected a MeshStandardNodeMaterial without a custom vertex or fragment stage')
+}
+
+const methods = Object.getOwnPropertyNames(GroundMaterial.prototype).filter(key => key !== 'constructor')
+const inputs = [...methods, 'normalNode', 'roughnessNode', 'metalnessNode', 'castShadowPositionNode']
+
 export function nodeMaterial(source, host, borrowed = false) {
   if (source.isNodeMaterial) return source
-  if (converted.has(source)) return converted.get(source)
-  if (!source.isMeshStandardMaterial || source.isMeshPhysicalMaterial)
-    throw new TypeError('GroundsJS nodes: expected a standard material, got ' + source.type)
-  if (borrowed && sources.has(host)) return nodeMaterial(source, copyInputs(host))
-  const material = host ?? new GroundMaterial().copy(source)
+  const existing = ownerOf(source)?.node
+  if (existing) return existing
+  validateHost(source)
+  if (host) validateHost(host)
+  if (borrowed && ownerOf(host)) return nodeMaterial(source, copyInputs(host))
   const statements = collect(source)
+  const material = host ?? new GroundMaterial().copy(source)
+  const owner = ownMaterial(source)
+  owner.bind(material, borrowed, inputs)
+  Object.assign(owner, {
+    node: material, statements, recipes: new Map(), refresh: () => refresh(material),
+    normal: material.normalNode, roughness: material.roughnessNode, metalness: material.metalnessNode,
+    caster: material.castShadowPositionNode,
+  })
   if (host) {
-    if (!host.isMeshStandardNodeMaterial || host.isMeshPhysicalNodeMaterial || host.fragmentNode || host.vertexNode || sources.has(host))
-      throw new TypeError('GroundsJS nodes: expected an unpatched MeshStandardNodeMaterial without a custom vertex or fragment stage')
-    const methods = Object.getOwnPropertyNames(GroundMaterial.prototype).filter(name => name !== 'constructor')
-    if (borrowed) {
-      const keys = [...methods, 'normalNode', 'roughnessNode', 'metalnessNode', 'castShadowPositionNode']
-      const prior = keys.map(name => Object.getOwnPropertyDescriptor(host, name))
-      source.addEventListener('dispose', function detach() {
-        source.removeEventListener('dispose', detach)
-        converted.delete(source)
-        sources.delete(host)
-        keys.forEach((name, i) => {
-          if (prior[i]) Object.defineProperty(host, name, prior[i])
-          else delete host[name]
-        })
-        host.needsUpdate = true
-      })
-    }
     for (const name of methods) Object.defineProperty(host, name, Object.getOwnPropertyDescriptor(GroundMaterial.prototype, name))
     host.needsUpdate = true
   }
-  sources.set(material, {
-    source, statements, recipes: new Map(),
-    normal: material.normalNode, roughness: material.roughnessNode, metalness: material.metalnessNode,
-  })
   material.normalNode = T.property('vec3', 'groundNormal')
   material.roughnessNode = T.property('float', 'groundRoughness')
   material.metalnessNode = T.property('float', 'groundMetalness')
-  converted.set(source, material)
-  if (borrowed) return material
-  // Either a mesh or a factory closure can own the original dispose call.
-  let releasing = false
-  function release({ target }) {
-    if (releasing) return
-    releasing = true
-    try { (target === source ? material : source).dispose() }
-    finally { releasing = false }
-  }
-  source.addEventListener('dispose', release)
-  material.addEventListener('dispose', release)
   return material
 }

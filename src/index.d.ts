@@ -79,6 +79,7 @@ export interface GroundUniform<T = unknown> {
   value: T
 }
 export type GroundUniforms = Record<string, GroundUniform>
+/** Field textures keep a writable Float32Array in image.data. Set needsUpdate after editing it. */
 type GroundMaps = GroundUniforms & {
   gMap: GroundUniform<DataTexture>
   gCover: GroundUniform<DataTexture | null>
@@ -90,7 +91,7 @@ type SurfaceMaps = GroundMaps & {
   gWeather?: GroundUniform<DataTexture>
   gCaps?: GroundUniform<DataTexture>
 }
-/** Decode a field to interleaved floats. An optional output must match its component count. */
+/** Decode the shader input to interleaved floats. An optional output must match its component count. */
 export function readField(texture: DataTexture, out?: Float32Array): Float32Array
 
 export interface GroundEdgeOptions {

@@ -10,7 +10,7 @@ import { bakeGround } from './grid.js'
 
 // Build once after the layer relief and deposits are known. Vertex state,
 // the CPU sampler and the clipped water all share the same grid.
-export function imprints(field, grounds, size, centre, cell, options, uniforms) {
+export function imprints(field, grounds, size, centre, cell, options, uniforms, owner) {
   const resolution = size.map((s) => Math.ceil(s / cell) + 1)
   const grid = bakeGround(
     {
@@ -45,15 +45,13 @@ export function imprints(field, grounds, size, centre, cell, options, uniforms) 
     grounds.wheels &&
     wheelMap(grounds.wheels, size, centre, options.overview, grounds.layerMaps ? 0.012 : 0.006)
   if (tracks) uniforms.gWheelBed = { value: tracks }
+  owner.keep(map, tracks, freeSoles && { dispose: freeSoles })
   const water = options.puddles ? basinWater(grid, uniforms.gNoise.value, options.puddles.turbidity) : null
   return {
     grid,
     water,
     geometry: terrainGrid(grid),
     dispose() {
-      freeSoles?.()
-      tracks?.dispose()
-      map.dispose()
       water?.traverse((m) => {
         m.geometry.dispose()
         m.material.dispose()

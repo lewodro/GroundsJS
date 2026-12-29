@@ -4,6 +4,7 @@
 // Changed paving detail and distance checks to follow the paving group.
 // Setts, slabs and kerbs laid stone by stone along a line, instanced in chunks with two levels of detail. Metres, y up.
 import { checkScale, groundFrame } from './lighting.js'
+import { ownMaterial } from './ownership.js'
 import { BufferAttribute, BufferGeometry, Color, DataTexture, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, MeshStandardMaterial, RepeatWrapping, RGBAFormat, Vector3 } from 'three'
 
 function stream(seed) {
@@ -112,7 +113,7 @@ function pavingMaterial({ roughness = 0.86, bump = 0.5, ...options } = {}, local
     if (local) s.fragmentShader = 'uniform mat4 modelViewMatrix;\n' + s.fragmentShader
   }
   m.customProgramCacheKey = () => `paving-${roughness}-${bump}-${local}`
-  m.addEventListener('dispose', () => map.value.dispose())
+  ownMaterial(m).keep(map.value)
   return m
 }
 

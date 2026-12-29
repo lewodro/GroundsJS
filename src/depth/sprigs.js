@@ -7,6 +7,7 @@ import {
   MeshDepthMaterial, MeshStandardMaterial, RGBADepthPacking,
 } from 'three'
 import { HASH_GLSL } from '../hash.js'
+import { fieldUpload } from '../fields.js'
 
 // The site window often misses the paving entirely. Scan just the mask
 // texels under it (plus the bilinear filter border) before drawing either pass.
@@ -19,7 +20,7 @@ function pavingVisible(ground, eye, radius) {
   const x = eye.x - box.x, z = eye.z - box.y
   if (x < -radius || x > box.z + radius || z < -radius || z > box.w + radius) return false
   if (ground.layers.length === 1) return true
-  const { data, width, height } = ground.uniforms.gMask.value.image
+  const { data, width, height } = fieldUpload(ground.uniforms.gMask.value).image
   const left = Math.max(0, Math.floor((x - radius) * width / box.z) - 1)
   const right = Math.min(width, Math.ceil((x + radius) * width / box.z) + 1)
   const bottom = Math.max(0, Math.floor((z - radius) * height / box.w) - 1)

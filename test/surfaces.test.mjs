@@ -29,6 +29,47 @@ test('foot queries retain independent normals while reusing the result object', 
   }
 })
 
+function compiledFields(material) {
+  const shader = { ...ShaderLib.standard, uniforms: {} }
+  material.onBeforeCompile(shader)
+  return shader.uniforms
+}
+
+test('public fields retain writable Float32 images and update the packed shader inputs', () => {
+  const m = createSurfaceMaterial({
+    size: [.2, .2], layers: ['sand', { surface: 'slabs', mask: () => .41235 }],
+    damp: .31721, weather: { snow: .3 }, tracks: [{ points: [[-1, 0], [1, 0]] }],
+    caps: Object.assign(() => [.1, 0, 0, .00345], { box: [0, 0, .01, .01] }),
+    cover: { near: 1, far: 3, colour(x, z, out) { out[1] = .00321 } },
+  })
+  const g = createGround({ size: [.2, .2], textures: {}, lawn: () => -2.5467, quality: 'low' })
+  try {
+    const gpu = compiledFields(m.material)
+    for (const key of ['gMap', 'gMask', 'gWeather', 'gCaps', 'gDeposit', 'gCover', 'gTrack']) {
+      const field = m.uniforms[key].value
+      assert.ok(field.image.data instanceof Float32Array, key)
+      assert.equal(field.type, FloatType, key)
+      const version = gpu[key].value.version
+      const data = field.image.data
+      data[0] = .71234
+      field.needsUpdate = true
+      assert.ok(gpu[key].value.version > version, key)
+      assert.equal(data[0], Math.fround(.71234), key)
+      assert.ok(Math.abs(fields.readField(gpu[key].value)[0] - data[0]) <= .5 / 255, key)
+      assert.deepEqual(fields.readField(field), fields.readField(gpu[key].value), key)
+    }
+    assert.equal(m.info.texture, m.uniforms.gMap.value)
+    assert.equal(m.info.get(-1, -1, 0), Math.fround(.71234))
+    assert.equal(m.info.texture.image.data[1], Math.fround(.31721))
+    assert.equal(m.uniforms.gCover.value.image.data[1], Math.fround(.00321))
+    assert.equal(g.uniforms.gMap.value.image.data[3], Math.fround(-2.5467))
+    const before = gpu.gCover.value
+    m.setCover({ near: 0, far: 2, colour(x, z, out) { out[1] = .006 } })
+    assert.notEqual(gpu.gCover.value, before)
+    assert.equal(gpu.gCover.value.type, HalfFloatType)
+  } finally { m.dispose(); g.dispose() }
+})
+
 test('dark planting retains linear detail and signed lawn distances stay bounded', t => {
   const warn = t.mock.method(console, 'warn', () => {})
   const g = createGround({
@@ -39,7 +80,7 @@ test('dark planting retains linear detail and signed lawn distances stay bounded
   })
   try {
     assert.equal(warn.mock.callCount(), 0)
-    const cover = g.uniforms.gCover.value
+    const cover = compiledFields(g.mesh.material).gCover.value
     assert.equal(cover.type, HalfFloatType)
     const values = fields.readField(cover)
     for (let i=0; i<3; i++) assert.ok(Math.abs(values[i] - [.004,.008,.002][i]) < .000008)
@@ -94,17 +135,18 @@ test('field uploads keep CPU samples precise and never filter float32', () => {
   })
   const ground = createGround({ size: [.2, .2], textures: {}, lawn: () => -2.54, quality: 'low' })
   try {
-    const tex = key => m.uniforms[key].value
+    const gpu = compiledFields(m.material), lawn = compiledFields(ground.mesh.material).gMap.value
+    const tex = key => gpu[key].value
     for (const key of ['gMap', 'gMask', 'gWeather']) {
       assert.equal(tex(key).type, UnsignedByteType, key)
       assert.equal(tex(key).magFilter, LinearFilter)
     }
-    for (const t of [tex('gCaps'), tex('gDeposit'), tex('gCover'), ground.uniforms.gMap.value]) {
+    for (const t of [tex('gCaps'), tex('gDeposit'), tex('gCover'), lawn]) {
       assert.equal(t.type, HalfFloatType)
       assert.equal(t.minFilter, LinearFilter)
     }
     assert.ok(Math.abs(DataUtils.fromHalfFloat(tex('gCaps').image.data[3]) - .00345) < .000003)
-    assert.ok(Math.abs(DataUtils.fromHalfFloat(ground.uniforms.gMap.value.image.data[3]) + 2.54) < .002)
+    assert.ok(Math.abs(DataUtils.fromHalfFloat(lawn.image.data[3]) + 2.54) < .002)
     assert.equal(tex('gTrack').type, FloatType)
     assert.equal(tex('gTrack').minFilter, NearestFilter)
     assert.equal(tex('gTrack').magFilter, NearestFilter)

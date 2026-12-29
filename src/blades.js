@@ -17,6 +17,7 @@ import { hash4 } from './hash.js'
 import { LAWN_HEIGHT } from './mesh.js'
 import { TONE_GLSL } from './surfaces/lawn.js'
 
+export const prepareBlade = Symbol('prepare blade batch')
 const FIELD = 1.5
 /** From here on a blade is one triangle of the same area instead of three. */
 const PLAIN = 4
@@ -136,6 +137,7 @@ export function createBlades({ at, normal, turf, centre, size, uniforms, range, 
       mesh = new Mesh(g, material)
       mesh.receiveShadow = true
       mesh.userData.count = count
+      group[prepareBlade]?.(mesh)
       group.add(mesh)
     }
     fields.set(key, mesh)
@@ -188,6 +190,7 @@ export function createBlades({ at, normal, turf, centre, size, uniforms, range, 
           }
     },
     dispose() {
+      delete group[prepareBlade]
       for (const m of fields.values()) m?.geometry.dispose()
       fields.clear()
       material.dispose()

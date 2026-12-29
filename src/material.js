@@ -9,25 +9,22 @@ import { mineralMap, mineralGLSL, needleMap } from './mineral.js'
 import { bakeLayer } from './surfaces/bake.js'
 import { accumulation, weatherField, weatherGLSL } from './weather.js'
 import {
-  ClampToEdgeWrapping,
   Color,
-  DataTexture,
   DataUtils,
   FloatType,
   HalfFloatType,
-  LinearFilter,
-  NearestFilter,
   UnsignedByteType,
   MeshStandardMaterial,
-  RGBAFormat,
   Vector2,
   Vector3,
   Vector4,
 } from 'three'
 import { contactField } from './contacts.js'
+import { FieldTexture, fieldUpload, shaderFields } from './fields.js'
 import { INPUT_GLSL } from './shading.js'
 import { getSurface } from './surfaces/index.js'
 import { noiseTexture } from './textures.js'
+import { checkHost, copyHost, ownerOf, ownMaterial } from './ownership.js'
 import { TRACK_GLSL, trackField } from './tracks.js'
 
 const LEVELS = { high: 2, medium: 1, low: 0 },
@@ -256,6 +253,7 @@ ${
 
 /** Read a packed field in RGBA order. The returned array is independent of the upload. */
 export function readField(texture, out) {
+  texture = fieldUpload(texture)
   const data = texture?.image?.data, type = texture?.type
   if (!texture?.isDataTexture || !data || ![UnsignedByteType, HalfFloatType, FloatType].includes(type))
     throw new TypeError('Expected a byte, half or float ground texture')
@@ -280,14 +278,7 @@ export function fieldMap(size, centre, read, step = 0.1, limit = 1024, type = Un
   for (let j = 0; j < H; j++)
     for (let i = 0; i < W; i++)
       data.set(read(x0 + ((i + 0.5) * size[0]) / W, z0 + ((j + 0.5) * size[1]) / H), (j * W + i) * 4)
-  const pack = type === HalfFloatType ? DataUtils.toHalfFloat : v => Math.round(255 * clamp(v))
-  const pixels = type === FloatType ? data :
-    type === HalfFloatType ? new Uint16Array(data.length) : new Uint8Array(data.length)
-  if (pixels !== data) for (let k = 0; k < data.length; k++) pixels[k] = pack(data[k])
-  const t = new DataTexture(pixels, W, H, RGBAFormat, type)
-  t.minFilter = t.magFilter = type === FloatType ? NearestFilter : LinearFilter
-  t.wrapS = t.wrapT = ClampToEdgeWrapping
-  t.needsUpdate = true
+  const t = new FieldTexture(data, W, H, type)
   const cell = (x, z) =>
     (Math.min(H - 1, Math.max(0, Math.floor(((z - z0) / size[1]) * H))) * W +
       Math.min(W - 1, Math.max(0, Math.floor(((x - x0) / size[0]) * W)))) *
@@ -298,7 +289,6 @@ export function fieldMap(size, centre, read, step = 0.1, limit = 1024, type = Un
       for (let i = 0; i < W; i++) {
         const k = (j * W + i) * 4 + channel
         data[k] = one(x0 + ((i + 0.5) * size[0]) / W, z0 + ((j + 0.5) * size[1]) / H)
-        if (pixels !== data) pixels[k] = pack(data[k])
       }
     t.needsUpdate = true
   }
@@ -320,17 +310,22 @@ export function fieldMap(size, centre, read, step = 0.1, limit = 1024, type = Un
   return { texture: t, fill, sample, get: (x, z, c) => data[cell(x, z) + c] }
 }
 
+export function checkCover({ colour, near, far }) {
+  if (typeof colour !== 'function' || !(near >= 0 && far > near))
+    throw new TypeError('A cover needs colour(x, z, out), near and far')
+}
+
 /** Colour of a planting for the ground below it. See "Planting" in docs/API.md. Returns the texture or null. */
-export function coverMap(cover, size, centre, uniforms) {
+export function coverMap(cover, size, centre, uniforms, owner) {
   if (!cover) {
-    uniforms.gCover.value?.dispose()
+    owner?.replace(uniforms.gCover.value, null)
     uniforms.gCover.value = null
     return null
   }
+  checkCover(cover)
   const { colour, near, far } = cover,
     out = [0, 0, 0, 0]
-  if (typeof colour !== 'function' || !(near >= 0 && far > near))
-    throw new TypeError('A cover needs colour(x, z, out), near and far')
+
   const { texture } = fieldMap(
     size,
     centre,
@@ -341,7 +336,7 @@ export function coverMap(cover, size, centre, uniforms) {
     },
     0.06, 1024, HalfFloatType,
   )
-  uniforms.gCover.value?.dispose()
+  owner?.replace(uniforms.gCover.value, texture)
   uniforms.gCover.value = texture
   uniforms.gCoverRange.value.set(near, far)
   return texture
@@ -349,7 +344,6 @@ export function coverMap(cover, size, centre, uniforms) {
 
 // Internal patches use group coordinates. Public state only requests the vertex attribute.
 export const localSurface = Symbol('local surface')
-const hosts = new WeakSet()
 
 /**
  * Lays surfaces on any mesh by its world position on XZ. Use it for floors that already exist.
@@ -379,8 +373,9 @@ export function createSurfaceMaterial({
   upOnly = true,
   imprints = false, soles=false,wheelBeds=false,moulded=false,
   state = false, [localSurface]: local = false,
-  material: host,
+  material: host, [copyHost]: privateHost = false,
 } = {}) {
+  if (host) checkHost(host)
   const list = readLayers(layers)
   if (!(quality in LEVELS)) throw new RangeError(`Unknown quality "${quality}"`)
   if (list.some((l) => l.surface.maps) && !textures)
@@ -391,6 +386,8 @@ export function createSurfaceMaterial({
     throw new TypeError('Masks and local fields need size and centre')
   if (tracks && !size) throw new TypeError('Tracks need size and centre')
   if (cover && !size) throw new TypeError('A cover needs size and centre')
+  if (cover) checkCover(cover)
+  const readTrack = tracks && trackField(tracks)
   const dusty = typeof dust === 'function' || dust > 0,
     isDusty = fn(dust),
     area = size ?? [1, 1],
@@ -415,7 +412,7 @@ export function createSurfaceMaterial({
           )
         : null,
     noise = noiseTexture(list[0].surface.name === 'campSoil' ? 128 : 256),
-    track = tracks ? fieldMap(area, centre, trackField(tracks), 0.1, 1024, FloatType) : null
+    track = readTrack ? fieldMap(area, centre, readTrack, 0.1, 1024, FloatType) : null
   const uniforms = {
     gTrack: { value: track?.texture ?? null },
     gGravel: { value: textures?.gravel ?? null },
@@ -564,16 +561,15 @@ export function createSurfaceMaterial({
     code = main(list, local, upOnly, dusty, !!track, weather, caps)
   // A second live patch needs its own hooks and uniforms. Return the first
   // host to the caller with its previous hooks when this patch is released.
-  const borrowed = host && !hosts.has(host)
-  const material = borrowed ? host : host?.clone() ?? new MeshStandardMaterial({ roughness: 1 })
-  const hooks = ['onBeforeCompile', 'customProgramCacheKey']
-  const prior = borrowed && hooks.map(name => Object.getOwnPropertyDescriptor(host, name))
-  if (borrowed) hosts.add(host)
-  let disposed = false
+  const borrowed = host && !privateHost && !ownerOf(host)
+  const material = borrowed ? host : host ? new MeshStandardMaterial().copy(host) : new MeshStandardMaterial({ roughness: 1 })
+  const owner = ownMaterial(material, borrowed)
+  owner.keep(...bakes, uniforms.gCaps?.value, deposit?.texture, climate?.texture,
+    info.texture, mask?.texture, track?.texture, covered, noise)
   material.customProgramCacheKey = () =>
     `grounds-surfaces-${defines}-${level}-${state}-${!!covered}-${!!weather?.litter}-${body}-${code}`
   material.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, uniforms)
+    Object.assign(s.uniforms, shaderFields(uniforms))
     s.vertexShader = s.vertexShader
       .replace(
         '#include <common>',
@@ -602,8 +598,8 @@ export function createSurfaceMaterial({
   if (borrowed) material.needsUpdate = true
   const setCover = (value) => {
     if (value && !size) throw new TypeError('A cover needs size and centre')
-    covered = coverMap(value, area, centre, uniforms)
-    material.needsUpdate = true
+    covered = coverMap(value, area, centre, uniforms, owner)
+    owner.invalidate()
   }
   return {
     material,
@@ -627,7 +623,7 @@ export function createSurfaceMaterial({
       if (!(name in LEVELS)) throw new RangeError(`Unknown quality "${name}"`)
       if (name !== level) {
         level = name
-        material.needsUpdate = true
+        owner.invalidate()
       }
     },
     setWetness(v) {
@@ -639,26 +635,6 @@ export function createSurfaceMaterial({
     setSun(d) {
       uniforms.gSun.value.copy(d).normalize()
     },
-    dispose() {
-      if (disposed) return
-      disposed = true
-      for (const t of bakes) t.dispose()
-      uniforms.gCaps?.value.dispose()
-      deposit?.texture.dispose()
-      climate?.texture.dispose()
-      if (borrowed) {
-        hosts.delete(host)
-        hooks.forEach((name, i) => {
-          if (prior[i]) Object.defineProperty(host, name, prior[i])
-          else delete host[name]
-        })
-        host.needsUpdate = true
-      } else material.dispose()
-      info.texture.dispose()
-      mask?.texture.dispose()
-      track?.texture.dispose()
-      covered?.dispose()
-      noise.dispose()
-    },
+    dispose: () => owner.release(),
   }
 }

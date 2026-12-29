@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Updated the growth copy to pack the public float samples.
 import * as T from 'three'
 import {createSurfaces} from '../../src/surfaces.js'
 import {createGrounds} from '../../src/height.js'
@@ -266,7 +267,7 @@ function seatCushions(bed,anchor,width) {
   // separate, shallow growth map in the same world coordinates.
   const source=bed.uniforms.gDeposit.value
   const {data,width:cols,height:rows}=source.image
-  const map=data.slice()
+  const map=Uint16Array.from(data,T.DataUtils.toHalfFloat)
   for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
     const x=anchor+width*((i+.5)/cols-.5),z=width*((j+.5)/rows-.5)
     const k=4*(i+j*cols),cover=mossCover(x,z)

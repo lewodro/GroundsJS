@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Added local sun directions and explicit bilinear sampling of float fields.
 import { Quaternion } from 'three'
+import { shaderFields } from './fields.js'
 import { checkScale } from './lighting.js'
 import { CELL, HASH_GLSL } from './hash.js'
 import { BASE_GLSL } from './surfaces/base.js'
@@ -58,12 +59,12 @@ const COLOUR = /* glsl */`{ mat3 basis = mat3(modelViewMatrix); float groundScal
 #endif
   diffuseColor.rgb = col; roughnessFactor = rough; vec3 bump=vec3(n.x, 0., n.y); normal = normalize(basis*(wn+bump-wn*dot(wn,bump))); }`
 
-export function patchGround(material, uniforms, steps, cover = false) {
-  material.customProgramCacheKey = () => `grounds-${steps}-${cover}`
+export function patchGround(material, uniforms, steps) {
+  material.customProgramCacheKey = () => `grounds-${steps}-${!!uniforms.gCover.value}`
   material.onBeforeCompile = s => {
-    Object.assign(s.uniforms, uniforms)
+    Object.assign(s.uniforms, shaderFields(uniforms))
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 groundState; varying vec4 gState; varying vec3 gWp;').replace('#include <begin_vertex>', '#include <begin_vertex>\ngState = groundState; gWp = transformed;')
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${cover ? '#define COVER' : ''}${PARS(steps)}`).replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + COLOUR)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${uniforms.gCover.value ? '#define COVER' : ''}${PARS(steps)}`).replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + COLOUR)
       .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= gAo; reflectedLight.indirectSpecular *= gAo; reflectedLight.directDiffuse *= gLit; reflectedLight.directSpecular *= gLit*.35;')
   }
   return material

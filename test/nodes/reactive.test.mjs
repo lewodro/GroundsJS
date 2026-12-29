@@ -1,7 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
-// Modified to check that the packed near-bed decoder is built once.
+// Modified to check the packed near-bed decoder and zero-distance lighting.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { FloatType, RenderTarget } from 'three/webgpu'
@@ -9,7 +9,37 @@ import { vec4 } from 'three/tsl'
 import * as gl from 'groundsjs'
 import * as nodes from 'groundsjs/nodes'
 import { build } from './build.mjs'
+import { LIGHTS } from '../../src/lighting.js'
 import { AmbientLight, DirectionalLight, Group, HemisphereLight, PerspectiveCamera, PointLight, RectAreaLight, Scene, SpotLight } from 'three'
+
+test('scene point and spot lights avoid zero-distance zero-decay attenuation', () => {
+  const safeAttenuation = /if \(d > 0\.\)\s*att = 1\.\/max\(pow\(d,energy\.w\),\.01\);/
+  const point = new PointLight(0xffffff, 1, 10, 0)
+  const spot = new SpotLight(0xffffff, 1, 10, Math.PI / 3, 0, 0)
+  point.position.set(0, 0, 0)
+  spot.position.set(0, 0, 0)
+  spot.target.position.set(0, 0, -1)
+  const scene = new Scene().add(point, spot)
+  scene.updateMatrixWorld()
+  const classic = gl.createReactiveGround({ resolution: 128, light: 'scene' })
+  const ground = nodes.createReactiveGround({ resolution: 128, light: 'scene' })
+  try {
+    classic.mesh.onBeforeRender(null, scene, new PerspectiveCamera())
+    ground.mesh.onBeforeRender(null, scene, new PerspectiveCamera())
+    assert.match(classic.mesh.material.fragmentShader, safeAttenuation)
+    assert.match(LIGHTS, safeAttenuation)
+    for (const uniforms of [classic.uniforms, ground.uniforms]) {
+      assert.equal(uniforms.lightCount.value, 2)
+      assert.deepEqual([uniforms.groundLights.value[3], uniforms.groundLights.value[19]], [2, 3])
+      assert.deepEqual([uniforms.groundLights.value[7], uniforms.groundLights.value[23]], [0, 0])
+    }
+    for (const backend of ['webgl', 'webgpu']) {
+      const { fragment } = build(ground.mesh, backend, null, false, null, { sceneLights: [point, spot] })
+      // The exponentiation itself has to stay inside the distance guard.
+      assert.match(fragment, /if\s*\(+\s*\(?\s*(\w+)\s*>\s*0\.0[\s)]*\{[^{};]*pow\(\s*\1,\s*\w+\.w\s*\)/)
+    }
+  } finally { classic.dispose(); ground.dispose() }
+})
 
 test('scene lights choose the same shadow key and retain every supported fill', () => {
   for (const api of [gl, nodes]) {

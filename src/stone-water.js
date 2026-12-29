@@ -4,6 +4,7 @@
 // Changed pools to use local bounds and scene lighting.
 import { DataTexture, RedFormat, LinearFilter, CircleGeometry, Float32BufferAttribute, Mesh, MeshStandardMaterial } from 'three'
 import { hollows } from './stone-grade.js'
+import { ownerOf } from './ownership.js'
 
 // Sample the lip before adding crowns. The bed and stones clip the horizontal
 // water surface, leaving isolated tips and wet channels between blocks.
@@ -104,7 +105,7 @@ export function catchRain(ground, bed, w, h, levels, quality) {
     }
     pools.push({mesh,floor,lip:lip-.003,index})
   }
-  const {setWetness,surfaceAt,dispose}=ground
+  const {setWetness,surfaceAt}=ground
   ground.setWetness=value=>{
     setWetness(value)
     const fill=Math.min(1,ground.uniforms.gWet.value*2.35)
@@ -127,13 +128,12 @@ export function catchRain(ground, bed, w, h, levels, quality) {
     }
     return hit
   }
-  ground.dispose=()=>{
+  ownerOf(ground.mesh.material).onRelease(()=>{
     for (const pool of pools) {
       pool.mesh.removeFromParent()
       pool.mesh.geometry.dispose()
     }
     relief.dispose()
     material.dispose()
-    dispose()
-  }
+  })
 }

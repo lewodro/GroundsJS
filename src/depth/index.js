@@ -6,6 +6,7 @@ import { DataTexture, DataUtils, FloatType, HalfFloatType, LinearFilter, MeshDep
 import { LINEAR_FIELD } from '../shading.js'
 import { clodNormal } from '../scatter.js'
 import { surfaceDetails } from '../surfaces.js'
+import { ownerOf } from '../ownership.js'
 import { terrainSky, scatterSky } from './horizon.js'
 import { fracture } from './fracture.js'
 import { jointSprigs } from './sprigs.js'
@@ -175,17 +176,19 @@ export function createGroundDepth(ground,options){
 }
 
 export function attachDepth(ground,{quality='high'}={},sourceOf,changed,prepareGeometry){
-  if(ground.grid) throw new Error('Depth requires a regular surface mesh')
   const n=quality==='high'?1024:quality==='medium'?768:512
   const mesh=ground.mesh, details=surfaceDetails.get(mesh), material=sourceOf(mesh.material)
+  const owner=ownerOf(material)
+  if(ground.grid || !details || details.owner!==owner || owner.released)
+    throw new Error('Depth requires a regular surface mesh with its live material')
+  owner.depth?.dispose()
   let source=mesh.geometry
-  const {map,state}=terrain(details?.nearGeometry ?? source,ground.uniforms.gBox.value)
+  const {map,state}=terrain(details.nearGeometry,ground.uniforms.gBox.value)
   // Ground.update charges the active mesh against a shared 495k budget
   // before submitting scatter. Leave at least 200k for bodies and shadows.
   const segments=Math.min(n/2,mesh.castShadow ? 256 : 384)
   const grid=new PlaneGeometry(2,2,segments,segments)
   const pages=cache(ground,n,map,state), eye=new Vector3()
-  const original=material.onBeforeCompile, key=material.customProgramCacheKey
   const header='\n#define SPAN '+(n*.001).toFixed(5)+'\n'+common
   const uniforms={...pages.uniforms,dRaySteps:{value:12},dEye:{value:eye},dAltitude:{value:0},dTerrain:{value:map},dState:{value:state}}
   // One material may serve several batches. Keep its original shader hook.
@@ -326,7 +329,7 @@ export function attachDepth(ground,{quality='high'}={},sourceOf,changed,prepareG
       key:()=>oldKey.call(mat)+'-seat-'+n+'-'+soil})
   }
   ground.group.traverse(collect)
-  let blades=details?.blades
+  let blades=details.blades
   if(blades) hook(blades,false,true)
   const sprigs=jointSprigs(ground,uniforms,header,vertex,n)
   // Match the projected grain pitch to each layer. Mask values describe
@@ -343,9 +346,8 @@ export function attachDepth(ground,{quality='high'}={},sourceOf,changed,prepareG
   const traced=ground.layers.every(l=>
     ['slabs','cobbles','rammedEarth','sand','tilth'].includes(l.surface.name))
   const culling=mesh.frustumCulled
-  let enabled=true
-  function compile(shader,renderer){
-    original.call(material,shader,renderer)
+  let enabled=true, disposed=false
+  function compile(shader){
     if(traced) {
       // As in the cache, an opaque upper mask replaces every lower
       // channel. Preserve the full stack for fractional coverage.
@@ -410,8 +412,8 @@ export function attachDepth(ground,{quality='high'}={},sourceOf,changed,prepareG
   }
   // Geometry-identical layers can have different depth-only finishes.
   const suffix='-depth-'+n+'-'+traced+'-'+sandWeight+'-'+profileCode
-  const depthKey=()=>key()+suffix
   function setEnabled(on){
+    if(disposed) return
     if(on && mesh.geometry!==grid) source=mesh.geometry
     for(const [mat,hooks] of scatter){
       mat.onBeforeCompile=on?hooks.seat:hooks.patch
@@ -426,12 +428,11 @@ export function attachDepth(ground,{quality='high'}={},sourceOf,changed,prepareG
     enabled=on
     mesh.geometry=on?grid:source
     mesh.frustumCulled=on?false:culling
-    material.onBeforeCompile=on?compile:original
-    material.customProgramCacheKey=on?depthKey:key
-    material.needsUpdate=true
+    owner.depth.enabled=on
+    owner.updateHooks()
     changed?.(material,on?terrainShadow:null)
   }
-  if(details) details.onQuality=(stones,clods)=>{
+  details.onQuality=(stones,clods)=>{
     if(blades) scatter.delete(blades)
     blades=details.blades
     if(blades) hook(blades,false,true)
@@ -440,8 +441,7 @@ export function attachDepth(ground,{quality='high'}={},sourceOf,changed,prepareG
     pages.setQuality()
     if(stones || clods || blades) setEnabled(enabled)
   }
-  setEnabled(true)
-  return {
+  const api={
     setEnabled,
     invalidate:pages.invalidate,
     prepare:pages.prepare,
@@ -458,8 +458,11 @@ export function attachDepth(ground,{quality='high'}={},sourceOf,changed,prepareG
       return pages.update(renderer,eye,uniforms.dAltitude.value)
     },
     dispose(){
-      if(details) delete details.onQuality
+      if(disposed) return
+      delete details.onQuality
       setEnabled(false)
+      disposed=true
+      owner.depth=null
       sprigs?.dispose()
       terrainShadow.dispose()
       litterShadow.dispose()
@@ -471,4 +474,7 @@ export function attachDepth(ground,{quality='high'}={},sourceOf,changed,prepareG
       map.dispose()
     }
   }
+  owner.depth={apply:compile,suffix,dispose:api.dispose,enabled:true}
+  setEnabled(true)
+  return api
 }

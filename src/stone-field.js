@@ -11,6 +11,8 @@ import { stoneFooting } from './stone-footing.js'
 import { courses, segments, rectangle, reclaimed, carriageway, footway } from './stone-layouts.js'
 import { BoxGeometry, InstancedMesh, Matrix4, BufferGeometry, BufferAttribute, Mesh, Color } from 'three'
 import { groundFrame } from './lighting.js'
+import { shaderField } from './fields.js'
+import { ownerOf } from './ownership.js'
 import { createSurfaces } from './surfaces.js'
 import { createPavingMaterial } from './paving.js'
 import { hash4 } from './hash.js'
@@ -261,8 +263,8 @@ export function createStoneField({ pattern = 'fan', size = [10, 10], quality = '
     s.colour*=1.-0.974*well;
     s.ao=0.89-0.66*well;
   `)
-  const shadows = (river || pattern==='rows') && quality==='high' ? socketShadows(w,h) : null
-  if (shadows && pattern==='rows') {
+  const sockets = (river || pattern==='rows') && quality==='high'
+  if (sockets && pattern==='rows') {
     surface.glsl='uniform sampler2D gSockets;\n'+surface.glsl.replace('s.ao=.83;',`
       float shade=textureGrad(gSockets,(p-gBox.xy)/gBox.zw,gDx/gBox.zw,gDy/gBox.zw).r;
       float bud=smoothstep(.47,.67,.67*sand.r+.33*g.b)*mat;
@@ -270,7 +272,7 @@ export function createStoneField({ pattern = 'fan', size = [10, 10], quality = '
       s.ao=.88-.54*shade+.1*bud;
       s.slope+=.56*bud*(sand.gb-.5);
     `)
-  } else if (shadows) surface.glsl = 'uniform sampler2D gSockets;\n'+bed.glsl.replace('s.ao=0.89;',`
+  } else if (sockets) surface.glsl = 'uniform sampler2D gSockets;\n'+bed.glsl.replace('s.ao=0.89;',`
     float shelter=textureGrad(gSockets,(p-gBox.xy)/gBox.zw,gDx/gBox.zw,gDy/gBox.zw).r;
     s.ao=.91-.64*shelter;
     s.colour*=1.-.31*shelter;
@@ -284,6 +286,7 @@ export function createStoneField({ pattern = 'fan', size = [10, 10], quality = '
   `)
   if (crazy) surface.glsl = bed.glsl.replace('s.ao=0.89;', 's.colour=vec3(0.39,0.322,0.24)*(0.8+0.4*g.r); s.ao=0.97;')
   const ground = createSurfaces({ ...options, quality, size, layers: [{ surface }] })
+  const shadows = sockets ? socketShadows(w,h) : null
   if (shadows) ground.uniforms.gSockets={value:shadows.texture}
   const material = createPavingMaterial(),
     colour = new Color()
@@ -304,7 +307,7 @@ export function createStoneField({ pattern = 'fan', size = [10, 10], quality = '
     }
     shader.uniforms.crystals = ground.uniforms.gMineral
     shader.uniforms.rain = ground.uniforms.gWet
-    shader.uniforms.bedMap = ground.uniforms.gMap
+    shader.uniforms.bedMap = shaderField(ground.uniforms.gMap)
     shader.uniforms.extent = ground.uniforms.gBox
     shader.uniforms.polish = ground.uniforms.gWearAll
     shader.fragmentShader = 'uniform sampler2D crystals, bedMap; uniform vec4 extent; uniform float rain,polish;\n' +
@@ -780,10 +783,10 @@ export function createStoneField({ pattern = 'fan', size = [10, 10], quality = '
     drain.castShadow = drain.receiveShadow = true
     ground.group.add(drain)
   }
-  const dispose = ground.dispose
-  ground.dispose = () => {
+  const owner = ownerOf(ground.mesh.material)
+  owner.keep(shadows?.texture)
+  owner.onRelease(() => {
     for (const g of parts) g.dispose()
-    shadows?.texture.dispose()
     material.dispose();
     for(const patch of growth){
       patch.geometry.dispose()
@@ -799,8 +802,7 @@ export function createStoneField({ pattern = 'fan', size = [10, 10], quality = '
     drain?.dispose();
     drain?.geometry.dispose();
     drain?.material.dispose();
-    dispose()
-  }
+  })
   if (framed) catchRain(ground, bedHeight, w, h, levels, quality)
   return ground
 }

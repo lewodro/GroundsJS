@@ -7,7 +7,7 @@ import { imprints } from './imprints.js'
 import { outcropField } from './outcrops.js'
 import { swellNoise } from './surfaces/base.js'
 import { hash4 } from './hash.js'
-import { deposits, setLitterRange } from './weather.js'
+import { checkLitterMix, deposits, setLitterRange } from './weather.js'
 import { gravelContact } from './litter/gravel-contact.js'
 import { Group, Mesh, Vector3 } from 'three'
 import { createBlades } from './blades.js'
@@ -17,6 +17,7 @@ import { buildMesh, LAWN_HEIGHT } from './mesh.js'
 import { QUALITY } from './quality.js'
 import { createClods, createStones } from './scatter.js'
 import { localSun } from './shading.js'
+import { ownerOf } from './ownership.js'
 
 // Depth needs the full grid even if the first frame used the distant mesh.
 // The blade material exists before the camera requests its first tile.
@@ -36,6 +37,7 @@ export function createSurfaces({
   size = [size[0], size[1]]
   centre = [centre[0], centre[1]]
   const list = readLayers(layers)
+  checkLitterMix(options.weather)
   const caps = options.outcrops?.length ? outcropField(options.outcrops) : null
   if (caps) {
     options.caps = caps
@@ -196,8 +198,9 @@ export function createSurfaces({
     upOnly: false,
   })
   deposit = shade.deposit
+  const owner = ownerOf(shade.material)
   const baked = options.imprints
-    ? imprints(field, grounds, size, centre, cell, options.imprints, shade.uniforms)
+    ? imprints(field, grounds, size, centre, cell, options.imprints, shade.uniforms, owner)
     : null
   const group = new Group(),
     mesh = new Mesh(baked?.geometry ?? buildMesh({ size, centre, cell, grounds: field, bedHeight: 0, holeDepth: 0 }), shade.material)
@@ -209,7 +212,7 @@ export function createSurfaces({
   mesh.castShadow = relief || !!edges.length || !!options.weather
   const nearGeometry = mesh.geometry,
     view = new Vector3()
-  const details = { nearGeometry }
+  const details = { nearGeometry, owner }
   surfaceDetails.set(mesh, details)
   // Scatter follows the same two triangles per cell as the visible grid.
   const positions = nearGeometry.attributes.position
@@ -425,6 +428,15 @@ export function createSurfaces({
   const centreHeight = top(...centre)
   const setSun = localSun(group, shade.uniforms.gSun)
   setQuality(quality)
+  // Keep the mesh lifetime separate from textures shared by material clones.
+  owner.local.push(baked, dressing?.geometry, dressing?.material, scatter, contact, nearGeometry, farGeometry)
+  owner.onRelease(() => {
+    surfaceDetails.delete(mesh)
+    blades?.dispose()
+    stones?.dispose()
+    clods?.dispose()
+    group.removeFromParent()
+  })
   return {
     group,
     grid: baked?.grid,
@@ -493,19 +505,6 @@ export function createSurfaces({
       scatter?.update(view, Math.min(5, QUALITY[level].blades * 0.5))
       budget()
     },
-    dispose() {
-      baked?.dispose()
-      dressing?.geometry.dispose()
-      dressing?.material.dispose()
-      scatter?.dispose()
-      contact?.dispose()
-      nearGeometry.dispose()
-      farGeometry?.dispose()
-      shade.dispose()
-      blades?.dispose()
-      stones?.dispose()
-      clods?.dispose()
-      group.removeFromParent()
-    },
+    dispose: shade.dispose,
   }
 }

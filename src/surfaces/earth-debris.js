@@ -1,14 +1,16 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Changed the contact map to follow the ground material's lifetime.
 import { DataTexture, RedFormat, LinearFilter, LinearMipmapLinearFilter, BufferGeometry, Float32BufferAttribute,
   Mesh } from 'three'
 import { hash4 } from '../hash.js'
-
+import { ownMaterial } from '../ownership.js'
 
 // Bake soft occlusion from the actual accepted footprints. The ground
 // alone samples it so an overhanging shard never darkens its own top.
 export function contacts(material, width, depth, quality) {
+  const owner = ownMaterial(material, true)
   const scale = Math.min(quality === 'high' ? 54 : 26, 2048 / Math.max(width, depth))
   const w = Math.ceil(width * scale),
     h = Math.ceil(depth * scale)
@@ -25,7 +27,7 @@ export function contacts(material, width, depth, quality) {
     shader.uniforms.earthContact = { value: map }
     shader.fragmentShader = '#define EARTH_CONTACT\nuniform sampler2D earthContact;\n' + shader.fragmentShader
   }
-  material.addEventListener('dispose', () => map.dispose())
+  owner.keep(map)
   return (x, z, r, aspect, cos, sin) => {
     const x0 = Math.max(0, Math.floor((x - r) * w / width))
     const z0 = Math.max(0, Math.floor((z - r) * h / depth))

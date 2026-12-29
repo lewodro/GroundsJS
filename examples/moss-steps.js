@@ -4,7 +4,8 @@
 // Changed the cover lookup to read half floats.
 import { hash4 } from '../src/hash.js'
 import { smooth, swellNoise } from '../src/surfaces/base.js'
-import { BufferGeometry, DataUtils, DoubleSide, Float32BufferAttribute, Mesh, MeshStandardMaterial } from 'three'
+import { readField } from '../src/material.js'
+import { BufferGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshStandardMaterial } from 'three'
 
 // Offset courses, with recessed corners where adjacent blocks meet.
 export function nose(x, z) {
@@ -45,10 +46,11 @@ export function staircase(x,z,edges) {
 export function stepEdges(ground, width, edges) {
   const pos = [], fronds = [], colors = []
   const image = ground.uniforms.gDeposit.value.image
+  const samples = readField(ground.uniforms.gDeposit.value)
   const cover = (x,z) => {
     const col = Math.min(image.width-1,Math.floor((x/width+.5)*image.width))
     const row = Math.max(0,Math.floor((z/width+.5)*image.height))
-    return DataUtils.fromHalfFloat(image.data[4*(col+row*image.width)])
+    return samples[4*(col+row*image.width)]
   }
   const run = Math.min(width,2*halfWidth-.048)
   const segments = Math.ceil(run / .008)

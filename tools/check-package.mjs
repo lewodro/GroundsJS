@@ -1,7 +1,9 @@
 // Build the published files as a consumer would. Run with npm run check:package.
+// Added checks for bundled asset URLs and CDN entry points.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
+import { runInNewContext } from 'node:vm'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { copyFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -46,14 +48,16 @@ async function verify(dir) {
     if (path === '.' || path === './nodes') assert.equal(typeof entry.readField, 'function')
   }
   const { default: webpack } = await tool('webpack')
-  const compiler = webpack({
-    context: dir, entry: './main.js', mode: 'production',
-    output: { path: join(dir, 'webpack') }, optimization: { minimize: false },
-  })
-  try {
-    const stats = await new Promise((ok, fail) => compiler.run((error, result) => error ? fail(error) : ok(result)))
-    assert.ok(!stats.hasErrors(), stats.toString({ all: false, errors: true }))
-  } finally { await new Promise(done => compiler.close(done)) }
+  async function bundleWebpack(entry, output, config) {
+    const compiler = webpack({
+      context: dir, entry, mode: 'production', output, optimization: { minimize: false }, ...config,
+    })
+    try {
+      const stats = await new Promise((ok, fail) => compiler.run((error, result) => error ? fail(error) : ok(result)))
+      assert.ok(!stats.hasErrors(), stats.toString({ all: false, errors: true }))
+    } finally { await new Promise(done => compiler.close(done)) }
+  }
+  await bundleWebpack('./main.js', { path: join(dir, 'webpack') })
 
   const { rollup } = await tool('rollup')
   const { nodeResolve } = await tool('@rollup/plugin-node-resolve')
@@ -129,7 +133,7 @@ async function verify(dir) {
   const three = await import(pathToFileURL(join(dir, 'node_modules/three/build/three.module.js')))
   const load = three.TextureLoader.prototype.loadAsync
   three.TextureLoader.prototype.loadAsync = async url => {
-    const bytes = await readFile(new URL(url))
+    const bytes = await readFile(new URL(url, pathToFileURL(join(dir, 'esbuild/index.html'))))
     assert.equal(bytes.toString('ascii', 8, 12), 'WEBP')
     return new three.Texture()
   }
@@ -144,5 +148,97 @@ async function verify(dir) {
     await assert.rejects(cdn.loadTextures(), /loadTextures\(baseUrl\)/)
     const base = pathToFileURL(join(pkg, 'textures'))
     for (const path of [base, base.href + '/']) (await cdn.loadTextures(path)).dispose()
+
+    // Give the packed module each CDN location without contacting a CDN.
+    const textureBase = 'https://cdn.jsdelivr.net/npm/groundsjs@' + config.version + '/textures'
+    const expected = ['gravel', 'gravel-normal', 'lawn'].map(name => textureBase + '/' + name + '.webp')
+    const requests = []
+    three.TextureLoader.prototype.loadAsync = async url => { requests.push(url); return new three.Texture() }
+    for (const [label, url] of [
+      ['esm-sh', 'https://esm.sh/groundsjs@' + config.version + '/es2022/groundsjs.mjs'],
+      ['jsdelivr', textureBase.replace('/textures', '/+esm')],
+      ['plain', textureBase.replace('/textures', '/src/texture-urls.js')],
+    ]) {
+      const output = 'cdn-' + label + '.mjs'
+      run(dir, 'node_modules/esbuild/bin/esbuild', 'maps.js', '--bundle', '--format=esm', '--external:three',
+        '--define:import.meta.url=' + JSON.stringify(url), '--outfile=' + output)
+      const { loadTextures } = await import(pathToFileURL(join(dir, output)))
+      if (label === 'plain') (await loadTextures()).dispose()
+      else {
+        const fix = "await loadTextures('" + textureBase + "')"
+        assert.ok(readme.includes(fix))
+        await assert.rejects(loadTextures(), e => e.message.includes('loadTextures(baseUrl)') && e.message.includes(fix))
+        assert.deepEqual(requests, [], label + ' must not guess any paths')
+        const maps = await loadTextures(textureBase)
+        maps.dispose()
+      }
+      assert.deepEqual(requests.splice(0), expected, label)
+    }
   } finally { three.TextureLoader.prototype.loadAsync = load }
+
+  // Run each bundle with its own Three instance. Only replace image decoding.
+  const entry = join(dir, 'probe.js')
+  await writeFile(entry, `
+    import { Texture, TextureLoader } from 'three'
+    import { loadTextures } from 'groundsjs'
+    export async function collect() {
+      const urls = [], load = TextureLoader.prototype.loadAsync
+      TextureLoader.prototype.loadAsync = async url => { urls.push(url); return new Texture() }
+      try { (await loadTextures()).dispose() }
+      finally { TextureLoader.prototype.loadAsync = load }
+      return urls
+    }
+  `)
+  async function probe(build, script, prefix) {
+    const root = join(dir, build), output = join(root, script)
+    let consumer
+    if (script.endsWith('.cjs')) consumer = require(output)
+    else if (script.endsWith('.mjs')) consumer = await import(pathToFileURL(output))
+    else {
+      const context = { URL, location: pathToFileURL(join(root, 'index.html')) }
+      context.self = context
+      runInNewContext(await readFile(output, 'utf8'), context)
+      consumer = context.GroundsBundle
+    }
+    const urls = await consumer.collect()
+    assert.equal(urls.length, 3, build)
+    for (const [i, name] of ['gravel', 'gravel-normal', 'lawn'].entries()) {
+      // Relative file-loader paths are resolved by the page hosting the script.
+      const file = new URL(urls[i], pathToFileURL(join(root, 'index.html')))
+      const bytes = await readFile(file)
+      assert.ok(bytes.equals(await readFile(join(pkg, 'textures', name + '.webp'))), build + ' ' + name)
+      assert.equal(urls[i], prefix + file.pathname.split('/').pop(), build + ' changed the emitted URL')
+    }
+  }
+  for (const format of ['esm', 'cjs', 'iife']) {
+    const root = 'urls-' + format
+    const script = 'main.' + ({ esm: 'mjs', cjs: 'cjs', iife: 'js' })[format]
+    const extra = format === 'iife' ? ['--global-name=GroundsBundle'] : []
+    run(dir, 'node_modules/esbuild/bin/esbuild', 'probe.js', '--bundle', '--format=' + format,
+      '--conditions=grounds-assets', '--loader:.webp=file', '--asset-names=assets/[name]-[hash]',
+      '--outfile=' + root + '/' + script, ...extra)
+    await probe(root, script, './assets/')
+  }
+
+  const viteOut = join(dir, 'urls-vite')
+  const { build } = await tool('vite')
+  await writeFile(join(dir, 'nested.js'), "export async function collect() { return (await import('./probe.js')).collect() }")
+  await build({
+    root: dir, configFile: false, logLevel: 'silent', base: './', resolve: { conditions: ['grounds-assets'] },
+    build: { outDir: viteOut, modulePreload: false, rollupOptions: {
+      input: join(dir, 'nested.js'), preserveEntrySignatures: 'strict',
+      output: { entryFileNames: 'js/main.mjs', chunkFileNames: 'js/nested/[name].mjs', assetFileNames: 'assets/[name]-[hash][extname]' },
+    } },
+  })
+  assert.ok((await readdir(join(viteOut, 'js/nested'))).some(name => name.endsWith('.mjs')))
+  await probe('urls-vite', 'js/main.mjs', pathToFileURL(join(viteOut, 'assets') + '/').href)
+
+  await bundleWebpack('./probe.js', {
+    path: join(dir, 'urls-webpack'), filename: 'nested/main.js', publicPath: '',
+    assetModuleFilename: 'assets/[name][ext]', library: { type: 'var', name: 'GroundsBundle' },
+  }, {
+    resolve: { conditionNames: ['grounds-assets', '...'] },
+    module: { rules: [{ test: /\.webp$/i, type: 'asset/resource' }] },
+  })
+  await probe('urls-webpack', 'nested/main.js', 'assets/')
 }

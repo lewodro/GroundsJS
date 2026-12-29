@@ -4,9 +4,11 @@
 // Modified to match byte attribute inputs across both node backends.
 import { createSurfaces as surfaces } from '../surfaces.js'
 import { createGround as baseGround } from '../ground.js'
+import { prepareBlade } from '../blades.js'
 import { createSurfaceMaterial as surfaceMaterial } from '../material.js'
-import { ploughMaterial as plough } from '../furrows.js'
-import { nodeMaterial, prepareGeometry, refresh, sharesLayers, sourceOf } from './material.js'
+import { prepareFurrows, installFurrows } from '../furrows.js'
+import { copyHost } from '../ownership.js'
+import { nodeMaterial, prepareGeometry, refresh, sourceOf, validateHost } from './material.js'
 import { MeshStandardMaterial } from 'three'
 import { createPaving as pave, createPavingMaterial as pavingMaterial } from '../paving.js'
 import { buildPath as path, layRoad as lay } from '../paths/index.js'
@@ -36,7 +38,7 @@ function convert(object) {
     object.material = Array.isArray(object.material)
       ? object.material.map(m => nodeMaterial(m)) : nodeMaterial(object.material)
   }
-  if (object.name === 'grounds-blades') object.addEventListener('childadded', convertChild)
+  if (object.name === 'grounds-blades') object[prepareBlade] = convert
 }
 function convertChild({ child }) { child.traverse(convert) }
 
@@ -45,27 +47,14 @@ function convertChild({ child }) { child.traverse(convert) }
 function withHost(factory, options) {
   const host = options?.material
   if (!host) return factory(options)
-  if (!host.isMeshStandardMaterial || host.isMeshPhysicalMaterial)
-    throw new TypeError('GroundsJS nodes: material must be a standard material')
-  const source = new MeshStandardMaterial().copy(host)
-  const result = factory({ ...options, material: source })
-  if (host.isNodeMaterial) nodeMaterial(source, host, true)
-  const release = result.dispose
-  result.dispose = () => {
-    release()
-    source.dispose()
-  }
+  validateHost(host)
+  const result = factory({ ...options, [copyHost]: true })
+  if (host.isNodeMaterial) nodeMaterial(result.mesh?.material ?? result.material, host, true)
   return result
 }
 
 function ground(result) {
-  // Lifted fragments may share the surface closures but have their own
-  // hook, for example to omit contact darkening on a shard's upper face.
-  const finishes = new Set()
-  result.group.traverse(object => {
-    convert(object)
-    if (object !== result.mesh && sharesLayers(object.material, result.uniforms)) finishes.add(object.material)
-  })
+  result.group.traverse(convert)
   for (const method of ['setQuality', 'setCover']) {
     const apply = result[method]
     result[method] = value => {
@@ -75,8 +64,6 @@ function ground(result) {
       if (method === 'setQuality' && result.quality === previous) return
       for (const child of result.group.children) if (!children.has(child)) child.traverse(convert)
       convert(result.mesh)
-      refresh(result.mesh.material)
-      for (const material of finishes) refresh(material)
     }
   }
   return result
@@ -147,30 +134,21 @@ export function createLitter(options) {
 
 export function createSurfaceMaterial(options) {
   const result = withHost(surfaceMaterial, options)
-  const material = nodeMaterial(result.material)
-  result.material = material
-  for (const method of ['setQuality', 'setCover']) {
-    const apply = result[method]
-    result[method] = value => {
-      if (method === 'setQuality' && result.quality === value) return
-      apply(value)
-      refresh(material)
-    }
-  }
+  result.material = nodeMaterial(result.material)
   return result
 }
 
 export function ploughMaterial(material, options) {
+  validateHost(material)
+  const uniforms = prepareFurrows(options)
   const source = sourceOf(material)
   if (source !== material) {
-    plough(source, options)
+    installFurrows(source, uniforms)
     refresh(material)
     return material
   }
-  if (!material?.isMeshStandardMaterial || material.isMeshPhysicalMaterial)
-    throw new TypeError('GroundsJS nodes: ploughMaterial requires a standard material')
   const raw = new MeshStandardMaterial().copy(material)
   if (!material.isNodeMaterial) raw.onBeforeCompile = material.onBeforeCompile
-  const field = plough(raw, options)
-  return nodeMaterial(field, material.isNodeMaterial ? material : undefined)
+  installFurrows(raw, uniforms)
+  return nodeMaterial(raw, material.isNodeMaterial ? material : undefined, !!material.isNodeMaterial)
 }

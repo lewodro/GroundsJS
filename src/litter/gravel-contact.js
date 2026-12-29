@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified for lifted leaf rims and cut stems at different detail levels.
 import {DataTexture,RedFormat,LinearFilter,LinearMipmapLinearFilter,Vector2} from 'three'
+import {ownerOf} from '../ownership.js'
 
 // Millimetre contact footprints near the collar. Keep this local to
 // the tree rather than increasing the map resolution of the whole bed.
@@ -16,6 +17,8 @@ export function gravelContact(ground,cx,cz,span=4){
   texture.generateMipmaps=true
   texture.needsUpdate=true
   const material=ground.mesh.material
+  const owner=ownerOf(material)
+  owner?.keep(texture)
   const compile=material.onBeforeCompile,key=material.customProgramCacheKey
   const centre=new Vector2(cx,cz)
   material.customProgramCacheKey=()=>key.call(material)+'-gravel-contact'
@@ -53,6 +56,6 @@ export function gravelContact(ground,cx,cz,span=4){
       texture.image.data=data
       texture.needsUpdate=true
     },
-    dispose(){levels.clear();texture.dispose()}
+    dispose(){levels.clear();if(!owner) texture.dispose()}
   }
 }

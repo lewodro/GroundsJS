@@ -210,7 +210,9 @@ test('two live patches do not overwrite one shared host or dispose it underneath
     else {
       const shader = { ...ShaderLib.standard, uniforms: {} }
       b.mesh.material.onBeforeCompile(shader)
-      assert.equal(shader.uniforms.gMap, b.uniforms.gMap)
+      b.setContacts([{ shade: () => .76 }])
+      assert.deepEqual(gl.readField(shader.uniforms.gMap.value), gl.readField(b.uniforms.gMap.value))
+      assert.equal(shader.uniforms.gMap.value.image.data[2], Math.round(255 * .76))
     }
     b.dispose()
     assert.equal(freed, 1)

@@ -1,6 +1,6 @@
 # GroundsJS API
 
-<!-- Modified to include field ways. -->
+<!-- Updated field texture access and material lifetimes. -->
 
 Units are metres, Y points up, coordinates are XZ.
 
@@ -64,7 +64,9 @@ The result has `group`, `mesh`, `uniforms`, `at(x, z)`, `update(camera, seconds)
 
 CPU field queries keep float32 samples. GPU masks, climate and the surface control map use 8 bits per channel (at most 0.5/255 absolute packing error for values in [0, 1]). Lawn distances are clamped to ±9 m. The lawn control map, planting cover, caps, deposits and depth state use half floats. Cover keeps dark linear colours and values above 1. Packing error is below one half-float spacing, under 0.1% for normal values and under 0.00000006 for subnormals within range. Terrain heights and track coordinates stay float32 with explicit bilinear interpolation.
 
-Use `readField(texture, out?)` from `groundsjs` or `groundsjs/nodes` to read the uploaded values as a flat RGBA `Float32Array`, with X varying fastest. It decodes byte, half-float and float fields. The optional destination must have one float per component. Call it again after changing a field. For unquantized values, use the CPU field's `get` or `sample` where available.
+The public field textures (`gMap`, `gMask`, `gWeather`, `gCover`, `gCaps`, `gDeposit` and `gTrack`) keep their original `Float32Array` in `.image.data`. These are the CPU samples. After editing them in place, set `texture.needsUpdate = true` to update the shader input.
+
+Use `readField(texture, out?)` from `groundsjs` or `groundsjs/nodes` to read the uploaded values as a flat RGBA `Float32Array`, with X varying fastest. It decodes byte, half-float and float fields. The optional destination must have one float per component. Call it again after changing a field.
 
 ```js
 import { readField } from 'groundsjs'
@@ -99,6 +101,8 @@ The upper layer settles into joints and hollows of the lower one first. The resu
 `surfaceAt` reuses the supplied output object and returns a fresh normal array on each call. A saved normal stays valid when you reuse the object.
 
 Use the material on the returned mesh. With a supplied host, the ground borrows it or uses a copy when it needs separate shader inputs. Disposing the ground releases its own resources and restores hooks on a borrowed host. Dispose of the supplied material yourself after its last use.
+
+Disposing a borrowed host first also releases the ground and its depth pass. Material clones share the ground textures until the last copy is released. Dispose of each clone when done. A clone keeps the furrows but starts without the mesh's depth pass. Calling `ploughMaterial` on any copy changes only that copy.
 
 `createGroundDepth(ground)` requires a regular mesh. An imprint grid already supplies its own relief. This applies to `tractorTrack`, `rutPools`, `leafMud`, `meadowTrack` and `campGround`. For options loaded at runtime, check `if (!ground.grid)` before attaching depth. Call `ground.update(camera)` before `depth.update(renderer, camera)` and dispose of depth before the ground.
 

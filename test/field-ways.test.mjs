@@ -4,7 +4,7 @@
 // Modified to cover the broken slab and silt, pressed leaves, boot treads, pool and dry meadow ruts.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DataUtils, PerspectiveCamera } from 'three'
+import { PerspectiveCamera } from 'three'
 import { createGrounds, createSurfaces, groundPresets } from '../src/index.js'
 
 const tractor = { points: [[0, -8], [0, 8]], tread: 'tractor', gauge: 1.55 }
@@ -598,10 +598,10 @@ test('a fractured corner is lower underfoot and the joint beds retain moss and f
         const x = ((i + .5) / width - .5) * preset.size[0]
         const z = ((j + .5) / height - .5) * preset.size[1]
         const d = preset.weather.edge(x, z)
-        const growth = DataUtils.fromHalfFloat(data[k])
+        const growth = data[k]
         if (d < .018) {
           if (growth > .28) moss++
-          if (DataUtils.fromHalfFloat(data[k + 1]) > .22) soil++
+          if (data[k + 1] > .22) soil++
           if (growth < .1) open++
         } else if (d > .20 && growth > .20) outside++
       }

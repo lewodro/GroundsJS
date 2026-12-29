@@ -4,6 +4,7 @@
 // Changed page sampling to use the same layer transforms as the surface.
 import { Camera, DataTexture, GLSL3, HalfFloatType, Mesh, PlaneGeometry, RedFormat, RepeatWrapping, ShaderMaterial, Vector3, WebGLRenderTarget } from 'three'
 import { contactMap } from './contacts.js'
+import { shaderFields } from '../fields.js'
 import { QUALITY } from '../quality.js'
 import { profiles } from './structure.js'
 import { sampleLayer, surfaceChunks } from '../material.js'
@@ -225,7 +226,7 @@ export function cache(ground,n,map,state) {
   }
   const page = new Vector3(), camera = new Camera()
   const material = new ShaderMaterial({
-    glslVersion: GLSL3, uniforms: {...ground.uniforms,dContacts:{value:footprints()},dTerrain:{value:map},dState:{value:state},page:{value:page}},
+    glslVersion: GLSL3, uniforms: {...shaderFields(ground.uniforms),dContacts:{value:footprints()},dTerrain:{value:map},dState:{value:state},page:{value:page}},
     vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader: fragment(ground.layers,!!ground.uniforms.gTrack.value), depthTest:false, depthWrite:false
   })

@@ -85,7 +85,8 @@ ground.update(camera, seconds)
 ball.position.y = (ground.at(ball.position.x, ball.position.z) ?? 0) + radius
 ```
 
-Vite and webpack 5 resolve the three WebP maps from the package. With an older Vite setup that moves dependencies into a custom cache, add `optimizeDeps: { exclude: ['groundsjs'] }` if the dev server misses the files. For Rollup, use `nodeResolve()` from `@rollup/plugin-node-resolve` and `importMetaAssets()` from `@web/rollup-plugin-import-meta-assets` in the plugins list.
+<!-- Updated the texture setup for bundles and CDNs. -->
+Vite and webpack 5 resolve the three WebP maps from the package. With an older Vite setup, a custom cache or hoisted dependencies can move the maps away from the optimized module. If the dev server misses them, add `optimizeDeps: { exclude: ['groundsjs'] }` so Vite serves the package's plain modules. For Rollup, use `nodeResolve()` from `@rollup/plugin-node-resolve` and `importMetaAssets()` from `@web/rollup-plugin-import-meta-assets` in the plugins list.
 
 With esbuild, enable file imports for bundled maps. Serve the emitted files alongside the JavaScript or set `--public-path` to their URL.
 
@@ -93,7 +94,19 @@ With esbuild, enable file imports for bundled maps. Serve the emitted files alon
 npx esbuild main.js --bundle --format=esm --conditions=grounds-assets --loader:.webp=file --outdir=dist
 ```
 
-A plain import map can point to the package's `src/index.js` or `src/nodes/index.js` with `textures/` next to `src/`. A CDN that bundles the code into a different directory can lose those relative URLs. In that case use `loadTextures(baseUrl)` with a directory containing `gravel.webp`, `gravel-normal.webp` and `lawn.webp`. Both `loadTextures('/assets/grounds')` and `loadTextures('/assets/grounds/')` work. No special bundler condition is needed for an explicit directory.
+A plain import map can point to the package's `src/index.js` or `src/nodes/index.js` with `textures/` next to `src/`. Bundling CDNs move the JavaScript away from its maps. With esm.sh or jsDelivr `+esm`, pass the public texture directory to `loadTextures(baseUrl)`.
+
+```js
+import { loadTextures } from 'https://esm.sh/groundsjs@0.3.0'
+const textures = await loadTextures('https://cdn.jsdelivr.net/npm/groundsjs@0.3.0/textures')
+```
+
+```js
+import { loadTextures } from 'https://cdn.jsdelivr.net/npm/groundsjs@0.3.0/+esm'
+const textures = await loadTextures('https://cdn.jsdelivr.net/npm/groundsjs@0.3.0/textures')
+```
+
+For self-hosted maps, put `gravel.webp`, `gravel-normal.webp` and `lawn.webp` in one directory. Both `loadTextures('/assets/grounds')` and `loadTextures('/assets/grounds/')` work. No special bundler condition is needed for an explicit directory.
 
 Blend surfaces from the collection:
 

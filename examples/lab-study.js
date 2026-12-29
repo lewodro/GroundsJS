@@ -5,6 +5,7 @@
 // Camera marks are in metres, relative to the feature under inspection.
 import * as T from 'three'
 import { createGrounds } from '../src/height.js'
+import { readField } from '../src/material.js'
 import { getSurface } from '../src/surfaces/index.js'
 import { BLENDS, SITES, SURFACES } from './sites.js'
 import { TIERS } from './study-scene.js'
@@ -133,10 +134,7 @@ export function conditions(ground, field) {
   const loose = legacy || layer?.shader === 'gravel' || layer?.name === 'gravel'
   const dust = !legacy && !field && !layer.maps && !layer.glsl.includes('gWear')
   const map = loose ? gMap.value : dust ? gMask.value : null
-  const base = map?.image.data.slice()
-  const half = map?.type === T.HalfFloatType
-  const read = half ? T.DataUtils.fromHalfFloat : v => v / 255
-  const pack = half ? T.DataUtils.toHalfFloat : v => Math.round(255 * v)
+  const base = map && readField(map)
   return (wet, wear) => {
     ground.setWetness(wet)
     ground.setWear?.(wear)
@@ -145,9 +143,9 @@ export function conditions(ground, field) {
     const { data } = map.image
     for (let i = 0; i < data.length; i += 4) {
       if (loose) {
-        if (legacy) data[i] = pack(read(base[i]) * (1 - .68 * wear))
-        data[i + 1] = pack(Math.min(1, read(base[i + 1]) + .63 * wet))
-      } else data[i + 3] = base[i + 3] * (1 - wear) ** 2
+        if (legacy) data[i] = base[i] * (1 - .68 * wear)
+        data[i + 1] = Math.min(1, base[i + 1] + .63 * wet)
+      } else data[i + 3] = Math.floor(Math.round(255 * base[i + 3]) * (1 - wear) ** 2) / 255
     }
     map.needsUpdate = true
   }

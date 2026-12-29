@@ -1,4 +1,4 @@
-// Both renderers use the same local light directions and attenuation.
+// Updated the shared attenuation code to avoid pow(0, 0) at a light source.
 import { Color, Matrix4, Vector3 } from 'three'
 
 // The shading frame supports rigid motion and a single positive scale.
@@ -156,7 +156,7 @@ vec3 groundFill(vec3 p, vec3 n) {
         vec3 delta = source.xyz-p;
         dir = delta/max(length(delta),.00001);
         float d = length(delta)*length(modelViewMatrix[0].xyz);
-        att = 1./max(pow(d,energy.w),.01);
+        if (d > 0.) att = 1./max(pow(d,energy.w),.01);
         if (other.w > 0.) att *= pow(max(0.,1.-pow(d/other.w,4.)),2.);
         if (source.w == 3.) {
           float angle = dot(dir,other.xyz);

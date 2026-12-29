@@ -4,6 +4,7 @@
 // Modified to precompile visible relief and preserve scalar clod attributes.
 import { Float32BufferAttribute } from 'three'
 import { attachDepth } from '../depth/index.js'
+import { ownerOf } from '../ownership.js'
 import { casterPosition, nodeMaterial, prepareGeometry, refresh, sourceOf } from './material.js'
 import { gridCamera, gridPass, offscreen, requireRenderer } from './pass.js'
 
@@ -45,7 +46,7 @@ export function createGroundDepth(ground, options) {
   const api = attachDepth(ground, options, sourceOf, (source, caster) => {
     const material = nodeMaterial(source)
     if (caster && !casters.has(caster)) casters.set(caster, casterPosition(caster))
-    material.castShadowPositionNode = casters.get(caster) ?? null
+    material.castShadowPositionNode = casters.get(caster) ?? ownerOf(material).caster
     refresh(material)
   }, prepareGeometry)
 

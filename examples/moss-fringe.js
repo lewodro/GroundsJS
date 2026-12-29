@@ -4,6 +4,7 @@
 // Changed deposit reads to decode half floats.
 import * as T from 'three'
 import { hash4 } from '../src/hash.js'
+import { readField } from '../src/material.js'
 import { smooth, swellNoise } from '../src/surfaces/base.js'
 
 // Attach trailing shoots to the downhill edge of each pad. The deposit
@@ -12,10 +13,11 @@ export function fringe(ground, width, reach) {
   const pos=[], rgb=[]
   const lip=meshHeight(ground,width)
   const map=ground.uniforms.gDeposit.value.image
+  const samples=readField(ground.uniforms.gDeposit.value)
   const cover=(x,z)=>{
     const col=Math.floor((x/width+.5)*map.width)
     const row=Math.floor((z/width+.5)*map.height)
-    return T.DataUtils.fromHalfFloat(map.data[4*(col+row*map.width)])
+    return samples[4*(col+row*map.width)]
   }
   for(let i=-135;i<=135;i++){
     const x=i*.007
@@ -104,10 +106,11 @@ export function crowns(ground,width,quality){
   const mesh=new T.InstancedMesh(geo,new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}),count+outer)
   const lip=meshHeight(ground,width),pose=new T.Object3D(),tint=new T.Color()
   const map=ground.uniforms.gDeposit.value.image
+  const samples=readField(ground.uniforms.gDeposit.value)
   mesh.count=0
   function plant(i,x,z,c,d,scale){
     const k=Math.floor((z/width+.5)*map.height)*map.width+Math.floor((x/width+.5)*map.width)
-    const cover=T.DataUtils.fromHalfFloat(map.data[4*k])
+    const cover=samples[4*k]
     const skirt=smooth(.06,.45,cover)
     if(cover<.063+.36*c) return
     scale*=.46+.54*skirt

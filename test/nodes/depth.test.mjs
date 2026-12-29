@@ -9,6 +9,7 @@ import { MeshStandardNodeMaterial } from 'three/webgpu'
 import * as gl from 'groundsjs'
 import * as nodes from 'groundsjs/nodes'
 import { build, maps, rendererFor } from './build.mjs'
+import { fieldUpload } from '../../src/fields.js'
 
 const camera = new PerspectiveCamera(50, 1, 0.1, 100)
 camera.position.set(0.11, 0.51, 0.23)
@@ -177,11 +178,13 @@ test('WebGPU builds blended ground and depth pages without float32-filterable', 
     assert.equal(renderer.hasFeature('float32-filterable'), false)
     const fields = check(ground.mesh, null)
     for (const key of ['gMap', 'gMask', 'gTrack'])
-      assert.ok(fields.some(u => u.node.value === ground.uniforms[key].value), key)
+      assert.ok(fields.some(u => u.node.value === fieldUpload(ground.uniforms[key].value)), key)
     depth = nodes.createGroundDepth(ground, { quality: 'low' })
     renderer.render = quad => { page ??= check(quad, renderer.getRenderTarget()) }
     assert.ok(depth.update(renderer, camera) > 0)
     assert.ok(page.some(u => u.node.value.type === FloatType))
+    for (const key of ['gMap', 'gMask', 'gTrack'])
+      assert.ok(page.some(u => u.node.value === fieldUpload(ground.uniforms[key].value)), 'page ' + key)
     check(ground.mesh, null)
   } finally { depth?.dispose(); ground.dispose() }
 })
