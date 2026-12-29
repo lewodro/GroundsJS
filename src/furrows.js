@@ -20,6 +20,22 @@ function maskMap(mask, reach, [x, z]) {
   return t
 }
 const fields = new WeakMap()
+
+// Cloned node materials share the shader closure and its current mask.
+function retain(material, field) {
+  fields.set(material, field)
+  field.users++
+  material.addEventListener('dispose', function release() {
+    material.removeEventListener('dispose', release)
+    fields.delete(material)
+    if (--field.users === 0) field.uniforms.fieldMask.value?.dispose()
+  })
+}
+
+export function shareFurrows(source, copy) {
+  const field = fields.get(source)
+  if (field) retain(copy, field)
+}
 /**
  * Plough land for any large ground sheet with a standard material: open fields where the fine ground ends. Ridges run along the
  * strips, broken into clods. They exist in colour and light only and fade before they could shimmer.
@@ -36,16 +52,14 @@ export function ploughMaterial(material, { bearing = 0, width = 17, centre = [0,
     fieldTurn: { value: new Vector2(Math.cos(bearing), Math.sin(bearing)) }, fieldStrip: { value: new Vector4(centre[0], centre[1], width, balk) }, fieldBits: { value: [0, 1, 2, 3].map(row) },
     fieldRidge: { value: new Vector4(spacing, depth, near, far) }, fieldAmount: { value: amount }, fieldDark: { value: new Vector3(...soil[0]) }, fieldLight: { value: new Vector3(...soil[1]) }
   }
-  const old = fields.get(material)
+  const old = fields.get(material)?.uniforms
   if (old) {
     old.fieldMask.value?.dispose()
     for (const k in uniforms) old[k].value = uniforms[k].value
     material.needsUpdate = true
     return material
   }
-  fields.set(material, uniforms)
-  // The host owns the latest mask, including replacements.
-  material.addEventListener('dispose', () => uniforms.fieldMask.value?.dispose())
+  retain(material, { uniforms, users: 0 })
   const before = material.onBeforeCompile, key = material.customProgramCacheKey, masked = () => uniforms.fieldMask.value !== null
   material.onBeforeCompile = (shader, renderer) => {
     before.call(material, shader, renderer)

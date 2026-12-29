@@ -25,8 +25,25 @@ const ground: G.SurfacesGround = G.createSurfaces(options)
 const host = new MeshStandardNodeMaterial()
 const classic = new MeshStandardMaterial()
 const terrain = createGrounds({ height: (x, z) => x - z })
+const slope: GL.GroundNormal = [0, 1, 0]
+const written: GL.GroundNormal = terrain.normal(0, 1, .035, slope)
+declare const presetKey: keyof typeof GL.groundPresets
+const possible = GL.createSurfaces(GL.groundPresets[presetKey])
+// @ts-expect-error a dynamic preset can have its own imprint grid
+GL.createGroundDepth(possible)
+if (!possible.grid) GL.createGroundDepth(possible)
+const maybeNodes = G.createSurfaces(G.groundPresets[presetKey])
+// @ts-expect-error both renderers require proof of a regular mesh
+G.createGroundDepth(maybeNodes)
+if (!maybeNodes.grid) G.createGroundDepth(maybeNodes)
+GL.groundPresets.gardenPath = { layers: ['sand'] }
+function prepareIfRegular(value: GL.SurfacesGround) {
+  if (!value.grid) GL.createGroundDepth(value)
+}
 const plain = GL.createSurfaces({ layers: ['slabs'], grounds: terrain, material: classic, weather: null })
 GL.createGroundDepth(plain)
+const field: Float32Array = GL.readField(plain.uniforms.gMap.value)
+G.readField(ground.uniforms.gMap.value, field)
 GL.createGroundDepth(GL.createSurfaces(GL.groundPresets.fieldRoad))
 GL.createStoneField({ pattern: 'fan', material: classic })
 G.createStoneField({ pattern: 'fan', material: host })
@@ -58,6 +75,7 @@ const materials: MeshStandardNodeMaterial[] = [
 const paving: G.Paving = G.createPaving({ line: [[0, 0], [1, 0]], material: materials[2] })
 const road = G.buildPath('road', [[-2, 0], [2, 0]])
 materials.push(G.layRoad(road, { material: paving.material }).material)
+if (ground.grid) throw new Error('Expected a regular ground')
 const depth = G.createGroundDepth(ground)
 const prepared: Promise<void> = depth.prepare(gpu)
 const prewarmed: Promise<void> = depth.prepare(gpu, { scene: new Scene(), camera })
@@ -72,6 +90,12 @@ snow.stamp({ kind: 'tyre', x: 0, z: 0, fromZ: 1 })
 const flow: G.Flow = G.createFlow({ resolution: 32, channel: true })
 const view = G.createFlowView(flow, gpu)
 const nodeTarget: RenderTarget = view.target
+createFlowView(createFlow(), gl, { side: 256, light: 'scene' })
+G.createFlowView(flow, gpu, { light: 'scene' })
+createReactiveGround({ light: 'scene' }).setSun()
+G.createReactiveGround({ light: 'daylight' }).setSun()
+// @ts-expect-error lighting is a named mode
+G.createFlowView(flow, gpu, { light: true })
 view.update()
 view.dispose()
 // @ts-expect-error a classic renderer cannot run a TSL flow view

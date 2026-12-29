@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Added local sun directions and explicit bilinear sampling of float fields.
 import { Quaternion } from 'three'
+import { checkScale } from './lighting.js'
 import { CELL, HASH_GLSL } from './hash.js'
 import { BASE_GLSL } from './surfaces/base.js'
 import { bed } from './surfaces/bed.js'
@@ -14,22 +15,11 @@ import { lawn } from './surfaces/lawn.js'
 export function localSun(group, uniform) {
   const world = uniform.value.clone(), rotation = new Quaternion()
   return direction => {
+    checkScale(group)
     if (direction) world.copy(direction).normalize()
     uniform.value.copy(world).applyQuaternion(group.getWorldQuaternion(rotation).invert())
   }
 }
-
-// Simple radiance shaders use one sun and a sky irradiance term.
-export const SCENE_LIGHT = `
-  vec3 sceneSun=vec3(0.), sceneSky=ambientLightColor;
-  #if NUM_DIR_LIGHTS > 0
-    sceneSun=directionalLights[0].color;
-  #endif
-  #if NUM_HEMI_LIGHTS > 0
-    sceneSky+=hemisphereLights[0].skyColor;
-  #endif
-  sceneSky*=.318309886;
-  sceneSun*=.318309886;`
 
 // Float32 heights and track distances need explicit filtering on some devices.
 export const LINEAR_FIELD = `
@@ -55,7 +45,7 @@ const PARS = steps => `
 uniform mat4 modelViewMatrix;
 #define RELIEF ${steps}
 ${INPUT_GLSL}${gravel.pars}${lawn.pars}${bed.pars}`
-const COLOUR = /* glsl */`{ mat3 basis = mat3(modelViewMatrix); vec2 p = gWp.xz; vec3 V = normalize(vViewPosition)*basis, col, wn = normalize(normal*basis); gDx = dFdx(p); gDy = dFdy(p); float dist = length(vViewPosition), rough = 1., fx = length(gDx), fy = length(gDy), fp = min(max(fx, fy), 4.*min(fx, fy)); vec3 info = gInfo(p); vec2 n = vec2(0.);
+const COLOUR = /* glsl */`{ mat3 basis = mat3(modelViewMatrix); float groundScale = length(modelViewMatrix[0].xyz); vec2 p = gWp.xz; vec3 V = normalize(vViewPosition*basis), col, wn = normalize(normal*basis); gDx = dFdx(p); gDy = dFdy(p); float dist = length(vViewPosition)/groundScale, rough = 1., fx = length(gDx), fy = length(gDy), fp = min(max(fx, fy), 4.*min(fx, fy)); vec3 info = gInfo(p); vec2 n = vec2(0.);
   if (gState.x < .5) { col = gravel(p, info, fp, dist, V, n, rough);
     // Earth crumbles from the lawn edge and runs out unevenly into the gravel
     if (gSpill > 0.) { float d = texture2D(gMap, (p - gBox.xy)/gBox.zw).a; if (d < gSpill*1.8) { vec3 q = gTex(p*1.3, 1.3), r = gTex(mat2(.8,.6,-.6,.8)*p*6.1, 6.1); float e = 1. - smoothstep(.1, 1., d/gSpill + (q.r - .5)*1.1 + (r.g - .5)*.7); col = mix(col, vec3(.150,.112,.070)*(.55 + .9*r.b)*(1. - .3*info.g), .85*e); n *= 1. - .4*e; } } }

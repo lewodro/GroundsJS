@@ -5,17 +5,13 @@
   "description": "Static and deformable Three.js grounds, from paving and lawns to deep snow, mud and sand.",
   "type": "module",
   "main": "./src/index.js",
-  "browser": { "./src/texture-source.js": "#grounds-maps" },
-  "imports": {
-    "#grounds-maps": { "grounds-assets": "./src/texture-urls.browser.js", "default": "./src/texture-urls.js" }
-  },
   "license": "Apache-2.0",
   "author": "Max Liebscher (https://github.com/maxliebscher)",
   "sideEffects": false,
   "types": "./src/index.d.ts",
   "exports": {
-    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" },
-    "./nodes": { "types": "./src/nodes/index.d.ts", "default": "./src/nodes/index.js" },
+    ".": { "types": "./src/index.d.ts", "grounds-assets": "./src/index.assets.js", "default": "./src/index.js" },
+    "./nodes": { "types": "./src/nodes/index.d.ts", "grounds-assets": "./src/nodes/index.assets.js", "default": "./src/nodes/index.js" },
     "./height": { "types": "./src/height.d.ts", "default": "./src/height.js" },
     "./paving": { "types": "./src/paving.d.ts", "default": "./src/paving.js" },
     "./paths": { "types": "./src/paths/index.d.ts", "default": "./src/paths/index.js" },

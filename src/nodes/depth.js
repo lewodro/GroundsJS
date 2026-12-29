@@ -1,10 +1,10 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
-// Modified to precompile visible relief with the destination scene's lights.
+// Modified to precompile visible relief and preserve scalar clod attributes.
 import { Float32BufferAttribute } from 'three'
 import { attachDepth } from '../depth/index.js'
-import { casterPosition, nodeMaterial, refresh, sourceOf } from './material.js'
+import { casterPosition, nodeMaterial, prepareGeometry, refresh, sourceOf } from './material.js'
 import { gridCamera, gridPass, offscreen, requireRenderer } from './pass.js'
 
 function pageMesh(quad) {
@@ -47,7 +47,7 @@ export function createGroundDepth(ground, options) {
     if (caster && !casters.has(caster)) casters.set(caster, casterPosition(caster))
     material.castShadowPositionNode = casters.get(caster) ?? null
     refresh(material)
-  })
+  }, prepareGeometry)
 
   const sprigs = ground.group.getObjectByName('grounds-joint-sprigs')
   if (sprigs) {

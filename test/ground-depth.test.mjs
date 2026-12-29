@@ -1,9 +1,20 @@
-// Added checks for depth sampling, transforms, lighting and quality changes.
+// Added checks for depth sampling, transforms, lighting, quality changes and static scatter uploads.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { HalfFloatType, NearestFilter, PerspectiveCamera, ShaderLib } from 'three'
 import { createGroundDepth, createGrounds, createSurfaces, getSurface } from '../src/index.js'
 import { strips } from '../src/depth/cache.js'
+
+test('depth converts a local relief hit to view metres before projection', () => {
+  const g = createSurfaces({ layers: ['slabs'], size: [.5,.5] })
+  const d = createGroundDepth(g, { quality: 'low' })
+  try {
+    g.group.scale.setScalar(2)
+    const s = { ...ShaderLib.standard, uniforms: {} }
+    g.mesh.material.onBeforeCompile(s)
+    assert.ok(s.fragmentShader.includes('hit*length(modelViewMatrix[0].xyz)/max(.16,V.y)'))
+  } finally { d.dispose(); g.dispose() }
+})
 
 test('the first depth interval brackets positive relief using two sampled heights', () => {
   const ground = createSurfaces({ size: [.5, .5], layers: ['sand'] })
@@ -424,6 +435,37 @@ test('static scatter attenuates only sky and clips at the sheet edge', async () 
   assert.ok(data[3]<data[7] && data[7]<1)
   assert.equal(data[23],1)
   assert.ok(data.every((v,i)=>i%4===3 ? v>0 && v<=1 : v===1))
+})
+
+test('quality-added static clods upload their changed terrain sky map', () => {
+  const ground=createSurfaces({size:[1,1],layers:['ploughed'],quality:'low'})
+  const depth=createGroundDepth(ground,{quality:'low'})
+  let marked=0
+  // Mark the new batch synchronously when its group reaches the ground. This
+  // runs before details.onQuality collects it, exercising the real collect path.
+  ground.group.addEventListener('childadded',({child})=>{
+    if(child.name!=='grounds-clods') return
+    child.traverse(object=>{
+      if(object.isInstancedMesh){object.userData.staticBed=true;marked++}
+    })
+  })
+  const shader={...ShaderLib.standard,uniforms:{}}
+  try {
+    ground.mesh.material.onBeforeCompile(shader)
+    const map=shader.uniforms.dTerrain.value
+    const before=Float32Array.from(map.image.data)
+    const version=map.version
+    ground.setQuality('high')
+    assert.ok(marked>0,'the quality-added clods must reach the static scatter branch')
+    assert.ok(map.image.data.some((value,index)=>index%4===3 && value<before[index]),
+      'collect must attenuate at least one terrain sky sample')
+    assert.ok(map.version>version,'a changed terrain buffer needs another texture upload')
+    const scattered=Float32Array.from(map.image.data), uploaded=map.version
+    ground.setQuality('low')
+    ground.setQuality('high')
+    assert.equal(map.version,uploaded,'reusing the clod batches must not dirty terrain again')
+    assert.deepEqual(map.image.data,scattered,'down-up quality changes must not double-count static scatter')
+  } finally { depth.dispose(); ground.dispose() }
 })
 
 test('shadow texels stay fixed through a subpixel step under oblique light', async () => {

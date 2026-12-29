@@ -1,11 +1,12 @@
 // Added tests for field precision, layer frames and repeated queries.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DataUtils, FloatType, HalfFloatType, LinearFilter, Matrix4, NearestFilter, UnsignedByteType, Vector3 } from 'three'
+import * as fields from 'groundsjs'
+import { ShaderLib, DataUtils, FloatType, HalfFloatType, LinearFilter, Matrix4, NearestFilter, UnsignedByteType, Vector3 } from 'three'
 import { createGround } from '../src/ground.js'
 import { corridor, createGrounds, createSurfaceMaterial, createSurfaces, getSurface, maskOf, polygon, registerSurface, splash, surfaceNames } from '../src/index.js'
 
-test('foot queries reuse the supplied normal for plain, layered and imprinted terrain', t => {
+test('foot queries retain independent normals while reusing the result object', t => {
   for (const options of [{}, { weather: { snow: .4 } }, { imprints: true }]) {
     const ground = createSurfaces({ ...options, size: [1, 1], cell: .04,
       grounds: createGrounds({ height: (x, z) => .4*x*x + .1*z }),
@@ -14,16 +15,73 @@ test('foot queries reuse the supplied normal for plain, layered and imprinted te
       const map = ground.layers.map = t.mock.fn(Array.prototype.map)
       const normal = [0, 0, 0], out = { normal }
       for (const x of [-.24, 0, .24]) {
+        const previous = out.normal, saved = [...previous]
         const hit = ground.surfaceAt(x, .12, out)
         const copy = ground.surfaceAt(x, .12)
         assert.equal(hit, out)
-        assert.equal(hit.normal, normal)
+        assert.notEqual(hit.normal, previous)
+        assert.deepEqual(previous, saved)
         assert.deepEqual(hit, copy)
         assert.notEqual(copy.normal, normal)
       }
       assert.equal(map.mock.callCount(), 0, 'no per-sample layer arrays')
     } finally { ground.dispose() }
   }
+})
+
+test('dark planting retains linear detail and signed lawn distances stay bounded', t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const g = createGround({
+    size: [.2,.2], textures: {}, lawn: () => -1e6,
+    cover: { near: 2, far: 6, colour(x,z,out) {
+      out[0] = .004; out[1] = .008; out[2] = .002; out[3] = 1
+    } },
+  })
+  try {
+    assert.equal(warn.mock.callCount(), 0)
+    const cover = g.uniforms.gCover.value
+    assert.equal(cover.type, HalfFloatType)
+    const values = fields.readField(cover)
+    for (let i=0; i<3; i++) assert.ok(Math.abs(values[i] - [.004,.008,.002][i]) < .000008)
+    assert.equal(fields.readField(g.uniforms.gMap.value)[3], -9)
+  } finally { g.dispose() }
+})
+
+test('readField gives a float snapshot of byte, half and unfiltered floats', () => {
+  const m = createSurfaceMaterial({
+    size: [.2, .2], layers: ['sand'], damp: .317, weather: { snow: .3 },
+    tracks: [{ points: [[-1, 0], [1, 0]] }],
+  })
+  try {
+    for (const map of [m.info, m.deposit, m.track]) {
+      const t = map.texture
+      const samples = fields.readField(t)
+      assert.ok(samples instanceof Float32Array)
+      assert.ok(Math.abs(samples[1] - map.get(-1, -1, 1)) <= .5 / 255)
+      assert.notEqual(samples.buffer, t.image.data.buffer)
+      samples[1] = -100
+      assert.equal(fields.readField(t, samples), samples)
+      assert.notEqual(samples[1], -100)
+    }
+    assert.throws(() => fields.readField(m.info.texture, new Float32Array(2)), RangeError)
+    assert.throws(() => fields.readField(null), TypeError)
+  } finally { m.dispose() }
+})
+
+test('direct custom track lookups keep bilinear filtering on float32 fields', () => {
+  const surface = { ...getSurface('sand'), name: 'trackRead',
+    glsl: `void trackReadSurface(vec2 p, inout Surface s){
+      s.colour=texture2D(gTrack, p).rgb;
+      s.ao=texture(gTrack, clamp((p-gBox.xy)/gBox.zw,vec2(0.),vec2(1.))).r;
+    }` }
+  const m = createSurfaceMaterial({ size: [1,1], layers: [{ surface }],
+    tracks: [{ points: [[-1,0],[1,0]] }] })
+  try {
+    const shader = { ...ShaderLib.standard, uniforms: {} }
+    m.material.onBeforeCompile(shader)
+    assert.ok(shader.fragmentShader.includes('s.colour=linearField(gTrack, p)'))
+    assert.ok(shader.fragmentShader.includes('s.ao=linearField(gTrack, clamp('))
+  } finally { m.dispose() }
 })
 
 test('field uploads keep CPU samples precise and never filter float32', () => {
@@ -37,11 +95,11 @@ test('field uploads keep CPU samples precise and never filter float32', () => {
   const ground = createGround({ size: [.2, .2], textures: {}, lawn: () => -2.54, quality: 'low' })
   try {
     const tex = key => m.uniforms[key].value
-    for (const key of ['gMap', 'gMask', 'gCover', 'gWeather']) {
+    for (const key of ['gMap', 'gMask', 'gWeather']) {
       assert.equal(tex(key).type, UnsignedByteType, key)
       assert.equal(tex(key).magFilter, LinearFilter)
     }
-    for (const t of [tex('gCaps'), tex('gDeposit'), ground.uniforms.gMap.value]) {
+    for (const t of [tex('gCaps'), tex('gDeposit'), tex('gCover'), ground.uniforms.gMap.value]) {
       assert.equal(t.type, HalfFloatType)
       assert.equal(t.minFilter, LinearFilter)
     }

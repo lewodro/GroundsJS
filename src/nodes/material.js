@@ -2,11 +2,30 @@
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
 // Modified for sprig displacement, litter hooks, instancing defines and GL loops.
-import { InstancedInterleavedBuffer, MeshStandardNodeMaterial, WebGPUCoordinateSystem } from 'three/webgpu'
+import { BufferAttribute, InstancedInterleavedBuffer, MeshStandardNodeMaterial, WebGPUCoordinateSystem } from 'three/webgpu'
 import * as T from 'three/tsl'
+import { shareFurrows } from '../furrows.js'
 import { HASH_GLSL } from '../hash.js'
+import { preferSun } from '../lighting.js'
 import { readRecipe } from './recipe.js'
 import { stage } from './graph.js'
+
+// Both recipes declare a float. Three's GL fallback infers an integer shader
+// input for a raw byte but binds it with vertexAttribPointer, which fails at
+// draw time. WebGPU also lacks scalar unorm8. getX preserves normalization
+// for wear and the exact 0/1/2 codes for grit. Shared shapes expand once.
+function floatChannel(geometry, name) {
+  const channel = geometry.getAttribute(name)
+  if (channel?.itemSize !== 1 || !(channel.array instanceof Uint8Array)) return
+  const values = new Float32Array(channel.count)
+  for (let i = 0; i < values.length; i++) values[i] = channel.getX(i)
+  geometry.setAttribute(name, new BufferAttribute(values, 1))
+}
+
+export function prepareGeometry(geometry) {
+  floatChannel(geometry, 'fragmentKind')
+  floatChannel(geometry, 'wearMask')
+}
 
 // Ask the existing factories to assemble their *own* statements, without
 // expanding Three's shader library. These anchors never go to a renderer.
@@ -116,19 +135,25 @@ export function casterPosition(source) {
   })()
 }
 
+function copyInputs(material) {
+  const { normal, roughness, metalness } = sources.get(material)
+  const copy = new MeshStandardNodeMaterial().copy(material)
+  copy.normalNode = normal
+  copy.roughnessNode = roughness
+  copy.metalnessNode = metalness
+  return copy
+}
+
 class GroundMaterial extends MeshStandardNodeMaterial {
   clone() {
     // Keep the factory uniforms (and the caller's original node inputs),
     // but give the copy its own stack, properties and disposal listener.
-    const { source, normal, roughness, metalness } = sources.get(this)
+    const { source } = sources.get(this)
     const raw = source.clone()
     raw.onBeforeCompile = source.onBeforeCompile
     raw.customProgramCacheKey = source.customProgramCacheKey
-    const copy = new MeshStandardNodeMaterial().copy(this)
-    copy.normalNode = normal
-    copy.roughnessNode = roughness
-    copy.metalnessNode = metalness
-    return nodeMaterial(raw, copy)
+    shareFurrows(source, raw)
+    return nodeMaterial(raw, copyInputs(this))
   }
 
   customProgramCacheKey() {
@@ -139,8 +164,10 @@ class GroundMaterial extends MeshStandardNodeMaterial {
   setup(builder) {
     const { statements, recipes } = sources.get(this)
     const instanced = !!builder.object.isInstancedMesh
-    const sun = statements.f.includes('directionalLights[') &&
-      builder.lightsNode?.getLights().some(light => light.isDirectionalLight)
+    let sun
+    if (statements.f.includes('directionalLights[') && builder.lightsNode) {
+      for (const light of builder.lightsNode.getLights()) if (preferSun(light, sun)) sun = light
+    }
     const key = Number(instanced) + (sun ? 2 : 0)
     if (!recipes.has(key)) recipes.set(key, parse(statements, instanced, sun))
     const recipe = recipes.get(key)
@@ -207,8 +234,8 @@ class GroundMaterial extends MeshStandardNodeMaterial {
     model.start = context => {
       start(context)
       if (sun) {
-        // Ivy transmission uses the first directional light before shadowing.
-        const node = context.lightsNode.getLightNodes(context).find(n => n.light?.isDirectionalLight)
+        // Node lights can be sorted by id. Match the chosen light by identity.
+        const node = context.lightsNode.getLightNodes(context).find(n => n.light === sun)
         fragment.scope.directionalLights = { element: () => ({
           direction: T.lightTargetDirection(node.light), color: node.baseColorNode ?? node.colorNode,
         }) }
@@ -250,19 +277,33 @@ export function refresh(material) {
   material.needsUpdate = true
 }
 
-export function nodeMaterial(source, host) {
+export function nodeMaterial(source, host, borrowed = false) {
   if (source.isNodeMaterial) return source
   if (converted.has(source)) return converted.get(source)
   if (!source.isMeshStandardMaterial || source.isMeshPhysicalMaterial)
     throw new TypeError('GroundsJS nodes: expected a standard material, got ' + source.type)
+  if (borrowed && sources.has(host)) return nodeMaterial(source, copyInputs(host))
   const material = host ?? new GroundMaterial().copy(source)
   const statements = collect(source)
   if (host) {
     if (!host.isMeshStandardNodeMaterial || host.isMeshPhysicalNodeMaterial || host.fragmentNode || host.vertexNode || sources.has(host))
       throw new TypeError('GroundsJS nodes: expected an unpatched MeshStandardNodeMaterial without a custom vertex or fragment stage')
-    for (const name of Object.getOwnPropertyNames(GroundMaterial.prototype)) {
-      if (name !== 'constructor') Object.defineProperty(host, name, Object.getOwnPropertyDescriptor(GroundMaterial.prototype, name))
+    const methods = Object.getOwnPropertyNames(GroundMaterial.prototype).filter(name => name !== 'constructor')
+    if (borrowed) {
+      const keys = [...methods, 'normalNode', 'roughnessNode', 'metalnessNode', 'castShadowPositionNode']
+      const prior = keys.map(name => Object.getOwnPropertyDescriptor(host, name))
+      source.addEventListener('dispose', function detach() {
+        source.removeEventListener('dispose', detach)
+        converted.delete(source)
+        sources.delete(host)
+        keys.forEach((name, i) => {
+          if (prior[i]) Object.defineProperty(host, name, prior[i])
+          else delete host[name]
+        })
+        host.needsUpdate = true
+      })
     }
+    for (const name of methods) Object.defineProperty(host, name, Object.getOwnPropertyDescriptor(GroundMaterial.prototype, name))
     host.needsUpdate = true
   }
   sources.set(material, {
@@ -273,6 +314,7 @@ export function nodeMaterial(source, host) {
   material.roughnessNode = T.property('float', 'groundRoughness')
   material.metalnessNode = T.property('float', 'groundMetalness')
   converted.set(source, material)
+  if (borrowed) return material
   // Either a mesh or a factory closure can own the original dispose call.
   let releasing = false
   function release({ target }) {

@@ -1,7 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
-// Changed terrain sampling to preserve height precision without float32 filtering.
+// Changed terrain sampling and static scatter uploads to preserve depth-map data.
 import { DataTexture, DataUtils, FloatType, HalfFloatType, LinearFilter, MeshDepthMaterial, RGBADepthPacking, PlaneGeometry, RGBAFormat, Vector3 } from 'three'
 import { LINEAR_FIELD } from '../shading.js'
 import { clodNormal } from '../scatter.js'
@@ -102,7 +102,7 @@ void readDepth(vec2 p, vec3 V, float fp, inout Surface s){
         if(i>0) hit+=.004*delta/(delta-above);
         hit*=relief*fade;
         p+=ray*hit;
-        vec4 clip=projectionMatrix*vec4(-vViewPosition+normalize(vViewPosition)*hit/max(.16,V.y),1.);
+        vec4 clip=projectionMatrix*vec4(-vViewPosition+normalize(vViewPosition)*hit*length(modelViewMatrix[0].xyz)/max(.16,V.y),1.);
         gl_FragDepth=.5+.5*clip.z/clip.w;
         p=clamp(p,gBox.xy,gBox.xy+gBox.zw);
         t=levelsAt(p,fp);
@@ -174,7 +174,7 @@ export function createGroundDepth(ground,options){
   return attachDepth(ground,options,mat=>mat)
 }
 
-export function attachDepth(ground,{quality='high'}={},sourceOf,changed){
+export function attachDepth(ground,{quality='high'}={},sourceOf,changed,prepareGeometry){
   if(ground.grid) throw new Error('Depth requires a regular surface mesh')
   const n=quality==='high'?1024:quality==='medium'?768:512
   const mesh=ground.mesh, details=surfaceDetails.get(mesh), material=sourceOf(mesh.material)
@@ -201,7 +201,7 @@ export function attachDepth(ground,{quality='high'}={},sourceOf,changed){
   terrainShadow.customProgramCacheKey=()=>'ground-terrain-cast-'+n
   const litterShadow=new MeshDepthMaterial({depthPacking:RGBADepthPacking})
   const shadow=new MeshDepthMaterial({depthPacking:RGBADepthPacking})
-  const shapes=new Map(), clods=[]
+  const shapes=new Map(), clods=[], skyBatches=new WeakSet()
   const soil=ground.layers.some(l=>l.surface.clods?.soil)
     && !ground.layers.some(l=>l.surface.clods && !l.surface.clods.soil)
   function collect(obj){
@@ -209,11 +209,16 @@ export function attachDepth(ground,{quality='high'}={},sourceOf,changed){
     const blades=obj.parent.name==='grounds-blades'
     const litter=obj.name==='grounds-litter' || obj.name==='grounds-moss'
     const stones=obj.isInstancedMesh && (obj.parent.name==='grounds-clods' || obj.name==='grounds-stones')
-    if(stones && obj.userData.staticBed) scatterSky(map.image,ground.uniforms.gBox.value,obj)
+    if(stones && obj.userData.staticBed && !skyBatches.has(obj)){
+      scatterSky(map.image,ground.uniforms.gBox.value,obj)
+      skyBatches.add(obj)
+      map.needsUpdate=true
+    }
     if(!stones && !blades && !litter) return
     if(!blades) casters.push([obj,obj.customDepthMaterial,stones?shadow:litterShadow])
     const src=obj.geometry
     if(stones && src.index && src.attributes.fragmentKind?.getX(0)===2){
+      prepareGeometry?.(src)
       if(!shapes.has(src)) shapes.set(src,fracture(src))
       clods.push([obj,src,shapes.get(src)])
     }
@@ -266,7 +271,7 @@ export function attachDepth(ground,{quality='high'}={},sourceOf,changed){
           float bed=baseAt(foot).x+heightAt(foot,lod)*(1.-lod.z);
           bedClearance=(pointOnRock.y-bed)/max(.004,length(instanceMatrix[1].xyz));
           #include <project_vertex>`)
-      shader.fragmentShader='uniform sampler2D dSoil; varying float bedClearance;\n'+shader.fragmentShader
+      shader.fragmentShader='uniform mat4 modelViewMatrix; uniform sampler2D dSoil; varying float bedClearance;\n'+shader.fragmentShader
         .replace(clodNormal,`
           // A powder crust adheres to the broken face above the damp foot.
           vec3 crustSite=gritPoint*3.46;
@@ -290,7 +295,8 @@ export function attachDepth(ground,{quality='high'}={},sourceOf,changed){
           float pore=smoothstep(.57,.74,gritBed+.19*(grains.g-.5));
           float crustHeight=.0026*grains.g+.0043*flake.b-.0019*fissure
             +.0019*(gritBed-.5)-.0011*pore;
-          vec3 dx=-dFdx(vViewPosition), dy=-dFdy(vViewPosition);
+          float scale=length(modelViewMatrix[0].xyz);
+          vec3 dx=-dFdx(vViewPosition)/scale, dy=-dFdy(vViewPosition)/scale;
           vec3 tx=cross(dy,normal), ty=cross(normal,dx);
           float det=dot(dx,tx);
           vec3 ds=tx*dFdx(crustHeight)+ty*dFdy(crustHeight);

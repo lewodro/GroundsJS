@@ -1,10 +1,10 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
-// Modified to check sprig displacement and reuse of the relief sampler.
+// Modified to check sprig displacement, relief sampler reuse and depth quality restoration.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BoxGeometry, Color, InstancedMesh, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene } from 'three'
+import { BoxGeometry, Color, FloatType, NearestFilter, InstancedMesh, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import * as gl from 'groundsjs'
 import * as nodes from 'groundsjs/nodes'
@@ -81,6 +81,30 @@ for (const surface of ['ploughed', 'gravel', 'lawn']) {
   })
 }
 
+test('depth quality upgrades restore node-compatible clod attributes', () => {
+  const ground = nodes.createSurfaces({ size: [1, 1], textures: maps(), layers: ['ploughed'], quality: 'low' })
+  const depth = nodes.createGroundDepth(ground, { quality: 'low' })
+  try {
+    ground.setQuality('high')
+    function assertRestored() {
+      const restored = []
+      ground.group.traverse(object => {
+        const channel = object.isMesh && object.geometry.attributes.fragmentKind
+        if (channel) restored.push(channel.array.constructor.name)
+      })
+      assert.ok(restored.length > 0, 'expected restored clod batches')
+      assert.ok(restored.every(type => type === 'Float32Array'), `restored fragmentKind types: ${restored.join(', ')}`)
+    }
+    depth.setEnabled(false)
+    assertRestored()
+    depth.setEnabled(true)
+    depth.setEnabled(false)
+    assertRestored()
+    depth.dispose()
+    assertRestored()
+  } finally { depth.dispose(); ground.dispose() }
+})
+
 test('distant ground groups keep relief coordinates local through projection', () => {
   for (const options of [{ layers: ['cobbles'] }, { layers: ['sand'], imprints: true }, { textures: maps() }]) {
     const make = api => (options.layers ? api.createSurfaces : api.createGround)({ ...options, size: [1, 1], quality: 'low' })
@@ -124,6 +148,42 @@ test('grass, clods, litter and moving fields use the same precise projection as 
       })
     }
   } finally { for (const ground of grounds) ground.dispose() }
+})
+
+test('WebGPU builds blended ground and depth pages without float32-filterable', () => {
+  const options = { float32Filterable: false }
+  const renderer = rendererFor('webgpu', options)
+  const ground = nodes.createSurfaces({
+    // Sand actually uses the tracks. r188 removes unused loads on gravel and lawn.
+    layers: ['sand', { surface: 'lawn', mask: x => .5 + x }], size: [.6,.6],
+    textures: maps(), tracks: [{ points: [[-1,0],[1,0]] }],
+  })
+  let depth, page
+  function check(mesh, target) {
+    const { builder, fragment } = build(mesh, 'webgpu', target, false, null, options)
+    assert.equal(builder.renderer.hasFeature('float32-filterable'), false)
+    const fields = builder.uniforms.fragment.filter(u => u.node.value?.isDataTexture)
+    for (const { name, node } of fields) if (node.value.type === FloatType) {
+      assert.equal(node.value.minFilter, NearestFilter)
+      assert.equal(node.value.magFilter, NearestFilter)
+      assert.ok(fragment.includes('textureLoad( ' + name + ','))
+      assert.ok(!fragment.includes('textureSample( ' + name + ','))
+    }
+    assert.ok(fragment.includes('textureLoad('))
+    assert.ok(fragment.includes('textureSample('))
+    return fields
+  }
+  try {
+    assert.equal(renderer.hasFeature('float32-filterable'), false)
+    const fields = check(ground.mesh, null)
+    for (const key of ['gMap', 'gMask', 'gTrack'])
+      assert.ok(fields.some(u => u.node.value === ground.uniforms[key].value), key)
+    depth = nodes.createGroundDepth(ground, { quality: 'low' })
+    renderer.render = quad => { page ??= check(quad, renderer.getRenderTarget()) }
+    assert.ok(depth.update(renderer, camera) > 0)
+    assert.ok(page.some(u => u.node.value.type === FloatType))
+    check(ground.mesh, null)
+  } finally { depth?.dispose(); ground.dispose() }
 })
 
 test('depth works on a WebGL2 backend with half float targets alone', () => {

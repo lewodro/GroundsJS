@@ -1,13 +1,31 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
-// Modified to cover WebGLRenderer litter hooks, shoot highlights and ANGLE searches.
+// Modified to cover litter LOD grain coordinates, WebGLRenderer hooks and shoot highlights.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { getConsoleFunction, setConsoleFunction } from 'three'
+import { DirectionalLight, Matrix4, Vector3, getConsoleFunction, setConsoleFunction } from 'three'
 import * as gl from 'groundsjs'
 import * as nodes from 'groundsjs/nodes'
 import { build, maps } from './build.mjs'
+
+test('ivy transmission uses the same directional key as classic lighting', () => {
+  const ground = nodes.createLitter({ bedType: 'ivy', layers: ['slabs'], size: [2,2], density: 60 })
+  const mesh = ground.group.children.find(child => child.isLOD).children[0]
+  const fill = new DirectionalLight(0xff0000), sun = new DirectionalLight(0x0000ff)
+  try {
+    for (const backend of ['webgl', 'webgpu']) for (const shadow of [true, false]) {
+      sun.castShadow = shadow
+      const sceneLights = shadow ? [fill, sun] : [sun, fill]
+      const { fragment, builder } = build(mesh, backend, null, false, null, { sceneLights })
+      builder.context.materialLightings = []
+      const key = builder.lightsNode.getLightNodes(builder).find(n => n.light === sun)
+      const binding = builder.uniforms.fragment.find(u => u.node.value === key.color)
+      const transmission = fragment.split('\n').find(line => line.includes('0.18, 0.13, 0.035'))
+      assert.ok(transmission.includes(binding.name), backend + ' chose the fill for ivy')
+    }
+  } finally { ground.dispose() }
+})
 
 test('pressed leaves share a material with moss shoots without reading absent leaf data', () => {
   const ground = nodes.createSurfaces({ size: [1, 1], layers: ['slabs'],
@@ -39,6 +57,37 @@ test('deposited litter filters the pores and bark cracks at their pixel footprin
       assert.ok(fragment.match(/fwidth\(/g)?.length >= 2)
     }
   } finally { a.dispose(); b.dispose() }
+})
+
+test('node litter grain coordinates include each LOD offset in the moved ground frame', () => {
+  const ground=nodes.createLitter({bedType:'autumn',layers:['slabs'],size:[12,8],density:60,textures:maps()})
+  try {
+    ground.group.position.set(-6,3,9)
+    ground.group.rotation.y=-.47
+    ground.group.scale.setScalar(1.45)
+    ground.group.updateMatrixWorld(true)
+    const tiles=ground.group.children.filter(child=>child.isLOD)
+    const tile=tiles.find(child=>Math.abs(child.position.x)>1||Math.abs(child.position.z)>1)
+    assert.ok(tile,'expected a litter batch away from the origin tile')
+    const mesh=tile.children[0], matrix=new Matrix4()
+    mesh.getMatrixAt(0,matrix)
+    const vertex=new Vector3().fromBufferAttribute(mesh.geometry.attributes.position,0)
+    const vBed=vertex.clone().applyMatrix4(matrix)
+    const groundPoint=vBed.clone().add(tile.position).add(mesh.position)
+    assert.ok(groundPoint.distanceTo(vBed)<1e-8,
+      `LOD ${tile.position.x}, ${tile.position.z} is missing from node vBed`)
+    const worldVisual=vBed.clone().applyMatrix4(mesh.matrixWorld)
+    const worldBed=vBed.clone().applyMatrix4(ground.group.matrixWorld)
+    assert.ok(worldVisual.distanceTo(worldBed)<1e-8,
+      'tile cancellation must keep node vBed aligned under ground translation, rotation and uniform scale')
+    for(const backend of ['webgl','webgpu']){
+      const {vertex:code}=build(mesh,backend)
+      assert.doesNotMatch(code,/tileOffset|bedOrigin/)
+      // r185 and r186 inline the instance matrix. Later versions name it.
+      assert.match(code,/ground_vBed = \( (?:nodeConst\d+|mat4(?:x4<f32>)?\( nodeAttribute[^)]+\)) \* vec4/,
+        'grain mapping must use the existing instance transform')
+    }
+  } finally { ground.dispose() }
 })
 
 test('all litter beds retain settled positions, both LODs, root support and wet response', () => {

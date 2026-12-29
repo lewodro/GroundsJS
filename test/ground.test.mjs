@@ -7,7 +7,7 @@ import { buildMesh, LAWN_HEIGHT } from '../src/mesh.js'
 import { hash4, stone } from '../src/hash.js'
 import { SITES } from '../examples/sites.js'
 import { Group, PerspectiveCamera, ShaderLib, Texture, TextureLoader, Vector3 } from 'three'
-import { createGround, createPavingMaterial, createSurfaces, loadTextures } from '../src/index.js'
+import { createGround, createLitter, createPaving, createPavingMaterial, createReactiveGround, createSurfaces, loadTextures } from '../src/index.js'
 import { noiseTexture } from '../src/textures.js'
 
 test('repeated materials reuse noise bakes while owning separate pixels and textures', t => {
@@ -29,6 +29,91 @@ test('repeated materials reuse noise bakes while owning separate pixels and text
     first.dispose()
     second.dispose()
   }
+})
+
+test('uniform scale preserves ground distances and directions and invalid scale warns once', t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const camera = new PerspectiveCamera()
+  camera.position.set(1, .4, .7)
+  const parent = new Group()
+  parent.rotation.set(.2, Math.PI/2, .4)
+  parent.scale.setScalar(2)
+  parent.add(camera)
+  for (const make of [
+    () => createGround({ size: [1,1], textures: {} }),
+    () => createSurfaces({ size: [1,1], layers: ['sand'] }),
+    () => createReactiveGround({ resolution: 128 }),
+    () => createPaving({ line: [[0,0], [1,1]] }),
+  ]) {
+    const ground = make()
+    parent.add(ground.group)
+    const start = warn.mock.callCount()
+    try {
+      ground.update(camera)
+      assert.equal(warn.mock.callCount(), start)
+      if (ground.uniforms?.gSun) {
+        const shader = { ...ShaderLib.standard, uniforms: {} }
+        ground.mesh.material.onBeforeCompile(shader)
+        assert.ok(shader.fragmentShader.includes('length(vViewPosition)/groundScale'))
+        assert.ok(shader.fragmentShader.includes('normalize(vViewPosition*basis)'))
+      }
+      if (ground.uniforms?.groundSun) {
+        const expected = new Vector3(.3, 1, .8).normalize()
+        ground.setSun(expected.clone().applyQuaternion(parent.quaternion))
+        ground.update(camera)
+        assert.ok(ground.uniforms.groundSun.value.distanceTo(expected) < 1e-6)
+      }
+      parent.scale.set(2, 1, 2)
+      ground.update(camera)
+      ground.update(camera)
+      assert.equal(warn.mock.callCount(), start + 1)
+      assert.match(warn.mock.calls[start].arguments[0], /positive uniform scale/)
+    } finally { parent.scale.setScalar(2); ground.dispose() }
+  }
+  const mirrored = createSurfaces({ size: [.5,.5], layers: ['slabs'] })
+  try {
+    mirrored.group.scale.set(-1, 1, 1)
+    mirrored.update(camera)
+    mirrored.update(camera)
+    assert.equal(warn.mock.callCount(), 5)
+  } finally { mirrored.dispose() }
+})
+
+test('a manually supplied parent matrix also warns once for unequal or negative scale', t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const camera = new PerspectiveCamera()
+  for (const x of [3, -2]) {
+    const ground = createSurfaces({ size: [.5, .5], layers: ['sand'] })
+    const parent = new Group().add(ground.group), count = warn.mock.callCount()
+    parent.matrixAutoUpdate = false
+    try {
+      parent.matrix.makeRotationY(1.3).scale(new Vector3(2, 2, 2))
+      ground.update(camera)
+      assert.equal(warn.mock.callCount(), count)
+      parent.matrix.makeScale(x, 2, 2)
+      ground.update(camera)
+      ground.update(camera)
+      assert.equal(warn.mock.callCount(), count + 1)
+    } finally { ground.dispose() }
+  }
+})
+
+test('litter LOD distances scale with a parent while the camera remains in patch units', () => {
+  const g = createLitter({ size: [1, 1], bedType: 'autumn' })
+  const camera = new PerspectiveCamera(), group = new Group()
+  group.add(g.group, camera)
+  const lod = g.group.children.find(o => o.isLOD)
+  try {
+    camera.position.copy(lod.position).y = 3
+    for (const scale of [1, 2, .5]) {
+      group.scale.setScalar(scale)
+      group.updateMatrixWorld()
+      g.update(camera)
+      lod.update(camera)
+      assert.equal(lod.getCurrentLevel(), 0)
+      assert.ok(Math.abs(lod.levels[1].distance - 3.6*scale) < 1e-6)
+    }
+  } finally { g.dispose() }
 })
 
 test('moving and turning the parent preserves grass, detail budgets and the local sun', () => {
@@ -65,6 +150,13 @@ test('moving and turning the parent preserves grass, detail budgets and the loca
       assert.ok(bed.fragmentShader.includes('mat3(modelViewMatrix)'))
     } finally { ground.dispose() }
   }
+})
+
+test('when automatic maps are missing the error names the explicit base URL', async t => {
+  const failure = new Error('image could not be decoded')
+  t.mock.method(TextureLoader.prototype, 'loadAsync', async () => { throw failure })
+  await assert.rejects(loadTextures(), e => /loadTextures\(baseUrl\)/.test(e.message) && e.cause === failure)
+  await assert.rejects(loadTextures('/missing'), e => e === failure)
 })
 
 test('loadTextures accepts a directory with or without a trailing slash', async t => {

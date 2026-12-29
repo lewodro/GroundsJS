@@ -10,6 +10,7 @@ import { trappedChips, windrows } from './stone-debris.js'
 import { stoneFooting } from './stone-footing.js'
 import { courses, segments, rectangle, reclaimed, carriageway, footway } from './stone-layouts.js'
 import { BoxGeometry, InstancedMesh, Matrix4, BufferGeometry, BufferAttribute, Mesh, Color } from 'three'
+import { groundFrame } from './lighting.js'
 import { createSurfaces } from './surfaces.js'
 import { createPavingMaterial } from './paving.js'
 import { hash4 } from './hash.js'
@@ -19,7 +20,7 @@ import { smooth, swellNoise as noise } from './surfaces/base.js'
 function fieldFrame(shader) {
   shader.vertexShader = shader.vertexShader.replace('vPave = (modelMatrix * pavePoint).xyz;', 'vPave = pavePoint.xyz;')
   shader.fragmentShader = 'uniform mat4 modelViewMatrix;\n' +
-    shader.fragmentShader.replaceAll('mat3(viewMatrix)', 'mat3(modelViewMatrix)')
+    shader.fragmentShader.replaceAll('mat3(viewMatrix)', groundFrame)
 }
 
 const bed = {

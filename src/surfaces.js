@@ -12,7 +12,7 @@ import { gravelContact } from './litter/gravel-contact.js'
 import { Group, Mesh, Vector3 } from 'three'
 import { createBlades } from './blades.js'
 import { createGrounds } from './height.js'
-import { atLayer, createSurfaceMaterial, readLayers } from './material.js'
+import { atLayer, createSurfaceMaterial, localSurface, readLayers } from './material.js'
 import { buildMesh, LAWN_HEIGHT } from './mesh.js'
 import { QUALITY } from './quality.js'
 import { createClods, createStones } from './scatter.js'
@@ -192,7 +192,7 @@ export function createSurfaces({
     size,
     centre,
     quality,
-    state: true,
+    state: true, [localSurface]: true,
     upOnly: false,
   })
   deposit = shade.deposit
@@ -450,9 +450,8 @@ export function createSurfaces({
       grounds.sample(x, z, scratch)
       const hit = baked?.grid.query(x,z,scratch)
       out.height = hit ? hit.y : top(x,z)
-      const n = out.normal ??= [0, 1, 0]
-      if (hit) { n[0] = hit.nx; n[1] = hit.ny; n[2] = hit.nz }
-      else normal(x, z, undefined, n)
+      // Callers may retain a normal when they reuse the surrounding result.
+      out.normal = hit ? [hit.nx, hit.ny, hit.nz] : normal(x, z)
       out.name = s.name
       out.kind = s.step.kind
       out.material = s.step.material

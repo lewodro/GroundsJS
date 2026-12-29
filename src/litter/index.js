@@ -1,7 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
-// Changed loose litter to select its blade shader explicitly.
+// Changed loose litter to select its blade shader and retain bed-space grain coordinates.
 import { grain } from './grain.js'
 import { roots } from './roots.js'
 import { Color, DoubleSide, InstancedMesh, LOD, Matrix4, MeshStandardMaterial, Vector3 } from 'three'
@@ -292,6 +292,10 @@ export function createLitter({bedType='autumn',seed=42,density=160,wind=0,pressu
       const key=kind+variant+far
       if(!shapes.has(key)) shapes.set(key,form(kind,far,variant))
       const mesh=new InstancedMesh(shapes.get(key),material,items.length/recordSize)
+      // Keep the LOD at its bed-space tile centre for distance checks, while
+      // cancelling that offset on each mesh. Instance translations can then
+      // stay in ground coordinates for grain sampling without extra attributes.
+      mesh.position.set(-tx,0,-tz)
       mesh.castShadow=mesh.receiveShadow=true
       mesh.visible=!far
       if(far){
@@ -306,7 +310,7 @@ export function createLitter({bedType='autumn',seed=42,density=160,wind=0,pressu
         const angle=items[j+3],tilt=items[j+4],bankAngle=items[j+5]
         const length=items[j+6],squash=items[j+7],color=items[j+8]
         const light=items[j+9],width=items[j+10],crest=items[j+11]
-        matrix.makeRotationY(angle).multiply(pitch.makeRotationZ(tilt)).multiply(roll.makeRotationX(bankAngle)).scale(scale.set(length,length*squash,length*width)).setPosition(x-tx,y,z-tz)
+        matrix.makeRotationY(angle).multiply(pitch.makeRotationZ(tilt)).multiply(roll.makeRotationX(bankAngle)).scale(scale.set(length,length*squash,length*width)).setPosition(x,y,z)
         mesh.setMatrixAt(i,matrix)
         // Measure how much the finished pile overtops this piece.
         // Leave exposed crests untouched, shade the buried layers.
@@ -331,7 +335,16 @@ export function createLitter({bedType='autumn',seed=42,density=160,wind=0,pressu
   const {setContacts}=ground
   ground.setContacts=inputs=>setContacts([...inputs,contact])
   ground.setContacts(options.contacts??[])
-  const {dispose,setWetness}=ground
+  const {dispose,setWetness,update}=ground
+  let lodScale=1
+  ground.update=(camera,seconds)=>{
+    update(camera,seconds)
+    // Three compares LOD distances in world metres.
+    const s=scale.setFromMatrixColumn(ground.group.matrixWorld,0).length()
+    if(s===lodScale) return
+    lodScale=s
+    for(const lod of levels) lod.levels[1].distance=3.6*s
+  }
   function wet(v){
     material.roughness=.91-.64*v
     material.color.setScalar(1-.48*v)

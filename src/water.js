@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Modified to include light scattered by suspended clay.
 import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Mesh, MeshStandardMaterial } from 'three'
+import { groundFrame } from './lighting.js'
 import { hash4 } from './hash.js'
 import { form } from './litter/forms.js'
 
@@ -72,7 +73,7 @@ export function basinWater(grid, noise, turbidity = 0) {
       float ripple=1.-smoothstep(.004,.023,length(fwidth(pondXZ)));
       vec2 wave=texture2D(pondNoise,pondXZ*1.56).rg-.5;
       wave+=.37*(texture2D(pondNoise,mat2(3.9,1.3,-1.3,3.9)*pondXZ).gb-.5);
-      normal=normalize(normal+mat3(modelViewMatrix)*vec3(wave.x,0.,wave.y)*(.046*ripple));`,
+      normal=normalize(normal+${groundFrame}*vec3(wave.x,0.,wave.y)*(.046*ripple));`,
         )
         .replace(
           '#include <opaque_fragment>',

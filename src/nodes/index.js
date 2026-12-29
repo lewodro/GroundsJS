@@ -6,14 +6,15 @@ import { createSurfaces as surfaces } from '../surfaces.js'
 import { createGround as baseGround } from '../ground.js'
 import { createSurfaceMaterial as surfaceMaterial } from '../material.js'
 import { ploughMaterial as plough } from '../furrows.js'
-import { nodeMaterial, refresh, sharesLayers, sourceOf } from './material.js'
-import { BufferAttribute, MeshStandardMaterial } from 'three'
+import { nodeMaterial, prepareGeometry, refresh, sharesLayers, sourceOf } from './material.js'
+import { MeshStandardMaterial } from 'three'
 import { createPaving as pave, createPavingMaterial as pavingMaterial } from '../paving.js'
 import { buildPath as path, layRoad as lay } from '../paths/index.js'
 import { createStoneField as stones } from '../stone-field.js'
 import { createLitter as litter } from '../litter/index.js'
 
 export { getSurface, registerSurface, surfaceNames } from '../surfaces/index.js'
+export { readField } from '../material.js'
 export { loadTextures } from '../textures.js'
 export { QUALITY } from '../quality.js'
 export { createGrounds } from '../height.js'
@@ -29,22 +30,9 @@ export { pavingKinds } from '../paving.js'
 export { pathKinds, roadOnBridge, createDrainCut, drainAlongRoad } from '../paths/index.js'
 export { ellipse, polygon, corridor, union, maskOf, transition, splash, createWays } from '../index.js'
 
-// Both recipes declare a float. Three's GL fallback infers an integer shader
-// input for a raw byte but binds it with vertexAttribPointer, which fails at
-// draw time. WebGPU also lacks scalar unorm8. getX preserves normalization
-// for wear and the exact 0/1/2 codes for grit. Shared shapes expand once.
-function floatChannel(geometry, name) {
-  const channel = geometry.getAttribute(name)
-  if (channel?.itemSize !== 1 || !(channel.array instanceof Uint8Array)) return
-  const values = new Float32Array(channel.count)
-  for (let i = 0; i < values.length; i++) values[i] = channel.getX(i)
-  geometry.setAttribute(name, new BufferAttribute(values, 1))
-}
-
 function convert(object) {
   if (object.isMesh) {
-    floatChannel(object.geometry, 'fragmentKind')
-    floatChannel(object.geometry, 'wearMask')
+    prepareGeometry(object.geometry)
     object.material = Array.isArray(object.material)
       ? object.material.map(m => nodeMaterial(m)) : nodeMaterial(object.material)
   }
@@ -59,8 +47,14 @@ function withHost(factory, options) {
   if (!host) return factory(options)
   if (!host.isMeshStandardMaterial || host.isMeshPhysicalMaterial)
     throw new TypeError('GroundsJS nodes: material must be a standard material')
-  const result = factory({ ...options, material: new MeshStandardMaterial().copy(host) })
-  if (host.isNodeMaterial) nodeMaterial(result.mesh?.material ?? result.material, host)
+  const source = new MeshStandardMaterial().copy(host)
+  const result = factory({ ...options, material: source })
+  if (host.isNodeMaterial) nodeMaterial(source, host, true)
+  const release = result.dispose
+  result.dispose = () => {
+    release()
+    source.dispose()
+  }
   return result
 }
 

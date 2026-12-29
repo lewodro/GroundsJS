@@ -28,7 +28,7 @@ export function createGround({ grounds = createGrounds(), size = [10, 10], centr
   if (!(rough >= 0 && rough <= 0.2 && spill >= 0)) throw new RangeError('Invalid lawn edge')
   const lawn = outline && ragged(outline, rough)
   // Looseness, damp, contact and distance to the lawn
-  const x0 = centre[0] - size[0] / 2, z0 = centre[1] - size[1] / 2, info = fieldMap(size, centre, (x, z) => { const d = lawn ? lawn(x, z) : 9; return [clamp(isLoose(x, z) + 0.35 * Math.max(0, 1 - Math.abs(d) / 0.9)), clamp(isDamp(x, z)), 0, Math.min(9, d)] }, 0.1, 1024, HalfFloatType)
+  const x0 = centre[0] - size[0] / 2, z0 = centre[1] - size[1] / 2, info = fieldMap(size, centre, (x, z) => { const d = lawn ? lawn(x, z) : 9; return [clamp(isLoose(x, z) + 0.35 * Math.max(0, 1 - Math.abs(d) / 0.9)), clamp(isDamp(x, z)), 0, Math.max(-9, Math.min(9, d))] }, 0.1, 1024, HalfFloatType)
   const looseAt = (x, z) => info.get(x, z, 0), setContacts = list => info.fill(2, contactField(list)); setContacts(contacts)
   const uniforms = { gGravel: { value: textures.gravel }, gGravelN: { value: textures.gravelNormal }, gLawn: { value: textures.lawn }, gNoise: { value: noise }, gMap: { value: info.texture }, gBox: { value: new Vector4(x0, z0, size[0], size[1]) }, gSun: { value: sun.clone().normalize() }, gTint: { value: new Color(tint) }, gWet: { value: wetness }, gStones: { value: 0 }, gSpill: { value: spill }, gPatch: { value: clamp(patches) }, gCover: { value: null }, gCoverRange: { value: new Vector2(0, 1) }, gTime: { value: 0 } }
   const setSun = localSun(group, uniforms.gSun)
@@ -45,7 +45,7 @@ export function createGround({ grounds = createGrounds(), size = [10, 10], centr
     if (q.stones && !stones) { stones = createStones({ at: grounds.at, path: (x, z) => !(lawn && lawn(x, z) < 0.03) && !(hole && hole(x, z) < 0.02), loose: looseAt, centre, size }); group.add(stones.group) }
     if (stones) stones.group.visible = q.stones; uniforms.gStones.value = q.stones ? 1 : 0
   }
-  const setCover = value => { covered?.dispose(); covered = coverMap(value, size, centre, uniforms); if (level) { mesh.material.dispose(); mesh.material = patchGround(new MeshStandardMaterial({ roughness: 1 }), uniforms, QUALITY[level].relief, !!covered) } }
+  const setCover = value => { covered = coverMap(value, size, centre, uniforms); if (level) { mesh.material.dispose(); mesh.material = patchGround(new MeshStandardMaterial({ roughness: 1 }), uniforms, QUALITY[level].relief, !!covered) } }
   if (cover) setCover(cover)
   setQuality(quality)
   return {

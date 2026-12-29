@@ -4,7 +4,7 @@
 // Modified to check per-ground bindings as well as grit and honeycomb inputs.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Mesh, MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, Vector3 } from 'three'
+import { Float32BufferAttribute, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, PerspectiveCamera, PlaneGeometry, ShaderLib, Vector3 } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { float, vec4 } from 'three/tsl'
 import * as gl from 'groundsjs'
@@ -149,6 +149,97 @@ test('quality changes recreate lazy blade nodes without patching application mes
   assert.equal(releases, 1)
   guest.geometry.dispose()
   guest.material.dispose()
+})
+
+test('a ground releases its own resources and returns the borrowed material to the caller', () => {
+  for (const [factory, host] of [[gl, new MeshStandardMaterial()], [nodes, new MeshStandardNodeMaterial()]]) {
+    const original = host.onBeforeCompile, key = host.customProgramCacheKey, normal = host.normalNode
+    let disposed = 0
+    host.addEventListener('dispose', () => disposed++)
+    for (const make of [
+      () => factory.createSurfaceMaterial({ layers: ['sand'], material: host }),
+      () => factory.createSurfaces({ size: [.5, .5], layers: ['slabs'], material: host }),
+      () => factory.createStoneField({ size: [1, 1], pattern: 'rows', material: host }),
+      () => factory.createLitter({ size: [.5,.5], density: 4, material: host }),
+    ]) {
+      const result = make()
+      const map = result.uniforms.gMap.value
+      let freed = 0
+      map.addEventListener('dispose', () => freed++)
+      result.dispose()
+      assert.equal(disposed, 0)
+      assert.equal(freed, 1)
+      assert.equal(host.onBeforeCompile, original)
+      assert.equal(host.customProgramCacheKey, key)
+      assert.equal(host.normalNode, normal)
+    }
+    host.dispose()
+    assert.equal(disposed, 1)
+  }
+})
+
+test('a rejected cover leaves the host and the last working texture intact', () => {
+  const host = new MeshStandardMaterial(), original = host.onBeforeCompile
+  const options = { layers: ['slabs'], size: [.5,.5], material: host }
+  assert.throws(() => gl.createSurfaceMaterial({ ...options, cover: {} }), /cover/)
+  assert.equal(host.onBeforeCompile, original)
+  const shade = gl.createSurfaceMaterial({ ...options, cover: { near: 0, far: 2, colour() {} } })
+  assert.equal(shade.material, host)
+  const map = shade.uniforms.gCover.value
+  let released = 0
+  map.addEventListener('dispose', () => released++)
+  try {
+    assert.throws(() => shade.setCover({}), /cover/)
+    assert.equal(shade.uniforms.gCover.value, map)
+    assert.equal(released, 0)
+  } finally { shade.dispose(); host.dispose() }
+  assert.equal(released, 1)
+})
+
+test('two live patches do not overwrite one shared host or dispose it underneath each other', () => {
+  for (const [api, host] of [[gl, new MeshStandardMaterial()], [nodes, new MeshStandardNodeMaterial()]]) {
+    const make = surface => api.createSurfaces({ layers: [surface], size: [.5,.5], material: host })
+    const a = make('slabs'), b = make('sand')
+    assert.equal(a.mesh.material, host)
+    assert.ok(a.mesh.material !== b.mesh.material)
+    let freed = 0
+    b.mesh.material.addEventListener('dispose', () => freed++)
+    a.dispose()
+    assert.equal(freed, 0)
+    if (api === nodes) assertSurface(b.mesh)
+    else {
+      const shader = { ...ShaderLib.standard, uniforms: {} }
+      b.mesh.material.onBeforeCompile(shader)
+      assert.equal(shader.uniforms.gMap, b.uniforms.gMap)
+    }
+    b.dispose()
+    assert.equal(freed, 1)
+    host.dispose()
+  }
+})
+
+test('standalone state attributes preserve world coordinates, instancing and batching', () => {
+  const options = { state: true, layers: ['slabs'] }
+  const classic = gl.createSurfaceMaterial(options), shaded = nodes.createSurfaceMaterial(options)
+  const geo = new PlaneGeometry()
+  geo.setAttribute('groundState', new Float32BufferAttribute(new Float32Array(16), 4))
+  const mesh = new InstancedMesh(geo, shaded.material, 2)
+  mesh.position.x = 5
+  mesh.setMatrixAt(1, new Matrix4().makeTranslation(3, 0, 0))
+  try {
+    const shader = { ...ShaderLib.standard, uniforms: {} }
+    classic.material.onBeforeCompile(shader)
+    assert.ok(shader.vertexShader.includes('gState = groundState'))
+    for (const step of ['batchingMatrix*q', 'instanceMatrix*q', 'gWp = (modelMatrix*q).xyz'])
+      assert.ok(shader.vertexShader.includes(step), step)
+    assert.ok(shader.fragmentShader.includes('mat3(viewMatrix)'))
+    for (const backend of ['webgl', 'webgpu']) {
+      const { vertex } = build(mesh, backend)
+      assert.ok(vertex.includes('groundState'))
+      assert.ok(vertex.includes('v_positionWorld'))
+      assert.ok(!vertex.includes('ground_gWp = positionLocal'))
+    }
+  } finally { mesh.dispose(); geo.dispose(); shaded.dispose(); classic.dispose() }
 })
 
 test('existing geometry uses the transformed world position and a copied standard host', () => {

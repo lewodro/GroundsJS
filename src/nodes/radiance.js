@@ -65,22 +65,12 @@ export function radianceMaterial(source, vertex, fragment, instanced, position, 
   material.normalNode = T.transformNormalToView(normal ? varyings[normal].normalize() : T.vec3(0, 1, 0))
   material.fragmentNode = T.Fn(builder => {
     const { mask, directional, coord } = shadows(builder)
-    const lights = builder.lightsNode?.getLights() ?? []
-    const sun = lights.find(light => light.isDirectionalLight)
-    const sky = lights.find(light => light.isHemisphereLight)
-    const colourOf = light => T.reference('color', 'color', light).mul(T.reference('intensity', 'float', light))
-    let ambient = T.vec3(0)
-    for (const light of lights) if (light.isAmbientLight) ambient = ambient.add(colourOf(light))
     const fs = readRecipe(fragment.replace(includes, ''), {
-      NUM_DIR_LIGHTS: +!!sun, NUM_HEMI_LIGHTS: +!!sky,
       ...defines, NUM_DIR_LIGHT_SHADOWS: directional, ...(directional ? { USE_SHADOWMAP: 1 } : {}),
     })
     const colour = T.vec4(0).toVar()
     stage(fs, uniforms, {
       debugView,
-      ambientLightColor: ambient,
-      directionalLights: { element: () => ({ color: colourOf(sun), direction: T.lightTargetDirection(sun) }) },
-      hemisphereLights: { element: () => ({ skyColor: colourOf(sky) }) },
       ...varyings, gl_FragColor: colour, vDirectionalShadowCoord: { element: () => coord },
     }, { getShadowMask: () => mask }).run()
     return colour

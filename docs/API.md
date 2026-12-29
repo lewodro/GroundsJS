@@ -6,7 +6,7 @@ Units are metres, Y points up, coordinates are XZ.
 
 ### Placement and precision
 
-Build a patch near its own origin. Move or turn `ground.group` (or its parent) to place it in the scene. The ground, masks, impressions, scatter, stone pools and depth pages use group coordinates. Keep the group upright at unit scale. Call `ground.update(camera, seconds)` after moving the camera or group, then `depth.update(renderer, camera)` if using relief. Cameras may have parents. Sun directions are world directions.
+Build a patch near its own origin. You can move, rotate and uniformly scale `ground.group` or its parents. Use a positive scale on all three axes. A negative, zero or non-uniform scale is unsupported and triggers a warning once per group. Ground heights, masks, impressions, scatter, stone pools and depth pages use group coordinates. Call `ground.update(camera, seconds)` after moving the camera or group, then `depth.update(renderer, camera)` if using relief. Cameras may have parents. Sun directions are world directions.
 
 ```js
 import { Vector3 } from 'three'
@@ -37,7 +37,7 @@ The height field. No renderer or DOM needed. See [ground impressions](IMPRESSION
 | `seed` | `815` | Variation |
 | `wetness` | `0.6` | Moisture in the tracks |
 
-Returns `sample(x, z, out)` with `distance`, `route`, `side`, `along`, `lift`, `y`, `rut`, `ridge`, `shoulder`, `wet`, `mask` and `area`; `at(x, z)`; `normal(x, z, step)`; and `apply(geometry, { absolute, attribute })`, which displaces an existing geometry and can be repeated safely.
+Returns `sample(x, z, out)` with `distance`, `route`, `side`, `along`, `lift`, `y`, `rut`, `ridge`, `shoulder`, `wet`, `mask` and `area`; `at(x, z)`; `normal(x, z, step, out)` (both `step` and the reusable output array are optional); and `apply(geometry, { absolute, attribute })`, which displaces an existing geometry and can be repeated safely.
 
 ## createGround(options)
 
@@ -62,7 +62,19 @@ Returns `sample(x, z, out)` with `distance`, `route`, `side`, `along`, `lift`, `
 
 The result has `group`, `mesh`, `uniforms`, `at(x, z)`, `update(camera, seconds)`, `setQuality(name)`, `setWetness(value)`, `setSun(direction)`, `setContacts(list)`, `setCover(cover)` and `dispose()`. `at` includes lawn and bed heights and returns `null` over a hole or outside the extent. `dispose` leaves the textures to you.
 
-CPU field queries keep float32 samples. On the GPU, masks, cover, climate and the surface control map use 8 bits per channel (maximum absolute packing error 0.5/255, about 0.002). Lawn distances, caps, deposits and depth state use half floats. Packing error is below one half-float spacing, under 0.1% for normal values and under 0.00000006 for subnormals. Terrain heights and track coordinates stay float32 with explicit bilinear interpolation.
+CPU field queries keep float32 samples. GPU masks, climate and the surface control map use 8 bits per channel (at most 0.5/255 absolute packing error for values in [0, 1]). Lawn distances are clamped to ±9 m. The lawn control map, planting cover, caps, deposits and depth state use half floats. Cover keeps dark linear colours and values above 1. Packing error is below one half-float spacing, under 0.1% for normal values and under 0.00000006 for subnormals within range. Terrain heights and track coordinates stay float32 with explicit bilinear interpolation.
+
+Use `readField(texture, out?)` from `groundsjs` or `groundsjs/nodes` to read the uploaded values as a flat RGBA `Float32Array`, with X varying fastest. It decodes byte, half-float and float fields. The optional destination must have one float per component. Call it again after changing a field. For unquantized values, use the CPU field's `get` or `sample` where available.
+
+```js
+import { readField } from 'groundsjs'
+
+const rgba = readField(ground.uniforms.gMap.value)
+ground.setContacts(contacts)
+readField(ground.uniforms.gMap.value, rgba)
+```
+
+In a custom surface use `linearField(gTrack, uv)` for tracks. GroundsJS also redirects ordinary two-argument `texture2D(gTrack, uv)` and `texture(gTrack, uv)` calls to that helper.
 
 ## createSurfaces(options)
 
@@ -79,18 +91,20 @@ One to four surfaces from the [collection](SURFACES.md), blended by masks.
 | `drops` | `0` | Single drops where `damp` fades out, from 0 to 1. Made for `splash()` |
 | `looseness`, `contacts`, `patches`, `cover`, `tint`, `sun`, `quality` | as above | `looseness` and `tint` act on gravel only, `patches` on lawn only |
 | `textures` | | Needed for gravel, cart track and lawn |
-| `material` | new standard material | Host for the ground mesh. In `createStoneField` it shades the joint bed. The stones have their own material |
+| `material` | new standard material | Caller-owned host for the ground mesh. In `createStoneField` it shades the joint bed. The stones have their own material |
 | `weather` | surface default | Pass `null` to disable the default weather |
 
 The upper layer settles into joints and hollows of the lower one first. The result has `group`, `mesh`, `layers`, `at(x, z)`, `surfaceAt(x, z, out)`, `update`, `setQuality`, `setWetness`, `setWear`, `setSun`, `setContacts`, `setCover` and `dispose`. With a function for `wear`, `setWear(0.5)` keeps it as given and other values scale it.
 
-Repeated calls to `surfaceAt` reuse the supplied output object and its normal array. Omit the output object to keep independent samples.
+`surfaceAt` reuses the supplied output object and returns a fresh normal array on each call. A saved normal stays valid when you reuse the object.
+
+Use the material on the returned mesh. With a supplied host, the ground borrows it or uses a copy when it needs separate shader inputs. Disposing the ground releases its own resources and restores hooks on a borrowed host. Dispose of the supplied material yourself after its last use.
 
 `createGroundDepth(ground)` requires a regular mesh. An imprint grid already supplies its own relief. This applies to `tractorTrack`, `rutPools`, `leafMud`, `meadowTrack` and `campGround`. For options loaded at runtime, check `if (!ground.grid)` before attaching depth. Call `ground.update(camera)` before `depth.update(renderer, camera)` and dispose of depth before the ground.
 
 ## createSurfaceMaterial(options)
 
-The same shading for meshes you already have, laid out by world position on XZ. Takes the options above without `grounds` and `cell`. `size` and `centre` are needed for masks, local fields, weather and baked finishes (centre defaults to the origin). `upOnly` leaves steep faces unchanged. Returns `material`, `setQuality`, `setWetness`, `setWear`, `setSun`, `setContacts`, `setCover` and `dispose`. The last two setters need `size`.
+The same shading for meshes you already have, laid out by world position on XZ. Takes the options above without `grounds` and `cell`. `size` and `centre` are needed for masks, local fields, weather and baked finishes (centre defaults to the origin). `upOnly` leaves steep faces unchanged. `state: true` reads the `groundState` vertex attribute. World positions still include the batch, instance and model transforms. Returns `material`, `setQuality`, `setWetness`, `setWear`, `setSun`, `setContacts`, `setCover` and `dispose`. The last two setters need `size`.
 
 ## Weather and transitions
 
@@ -133,7 +147,7 @@ Root and stone shading uses a local map over the combined outcrop bounds. For cl
 
 | Input | Meaning |
 | --- | --- |
-| `moisture`, `shade`, `slope`, `wear`, `age`, `drainage` | Numbers or functions of world X and Z. Defaults are 0.55, 0.3, estimated slope, the outer wear setting, 0.8 and 0.4. More drainage dries hollows. |
+| `moisture`, `shade`, `slope`, `wear`, `age`, `drainage` | Numbers or functions of group X and Z (world X and Z for standalone materials). Defaults are 0.55, 0.3, estimated slope, the outer wear setting, 0.8 and 0.4. More drainage dries hollows. |
 | `edge`, `wind`, `seed` | Signed distance to shelter, downwind XZ vector and integer scatter seed. Defaults use the nearest transition or rectangle rim, positive X and zero. Initial contacts add shelter. |
 | `moss`, `algae`, `weeds`, `litter` | Film and cushions, dark green stains, joint shoots and a mixture of leaves, needles, twigs and bark. |
 | `litterBed` | Optional number or spatial function for pre-existing litter, from 0 to 1. Set `litter` above zero. The open floor default is zero except on forest surfaces. |
@@ -165,7 +179,7 @@ site.setCover({
 
 ### Presets
 
-Spread a recipe into the constructor, for example `createSurfaces({ ...groundPresets.autumnTrack, size: [4, 6] })`. Reading a preset builds its terrain once. `Object.keys(groundPresets)` lists names without building terrain. Copy the nested weather object separately when overriding individual amounts.
+Spread a recipe into the constructor, for example `createSurfaces({ ...groundPresets.autumnTrack, size: [4, 6] })`. Reading a preset builds its terrain once. You can replace a preset by assigning another recipe of the same mesh kind. `Object.keys(groundPresets)` lists names without building terrain. Copy the nested weather object separately when overriding individual amounts.
 
 The recipes use no external images. The garden verge uses the lawn blade renderer with a procedural base. The forest track leaves its central wheel channels free of blades. The keys include `campGround`, `abandonedSlabRoad`, `gardenPath` (ten years of growth), `rainyCobbles`, `autumnTrack`, `dryLake`, `lavaHeath`, `vineyardTrack` and the [field ways](SURFACES.md#field-ways).
 
@@ -173,7 +187,7 @@ The recipes use no external images. The garden verge uses the lawn blade rendere
 
 An entry is a signed distance, `{ shape, reach }` with the reach in metres (0.16 by default), or the result of `bakeContacts`. `setContacts(list)` replaces the whole list and is meant for buildings that load after the ground.
 
-`bakeContacts(renderer, objects, { size, centre, level, below, above, reach, texel })` looks at finished models from below and returns their softened footprint as `{ shade(x, z) }`. Everything between `level - below` and `level + above` counts as touching. Instanced and batched meshes work. It reads the picture back once, so call it when something has loaded, not in every frame.
+`bakeContacts(renderer, objects, { size, centre, level, below, above, reach, texel })` looks at finished models from below and returns their softened footprint as `{ shade(x, z) }`. It projects world XZ into an axis-aligned rectangle and clips world Y between `level - below` and `level + above`. Instanced and batched meshes work. For a transformed ground, bake while the objects are in the ground's local frame, for example before moving the common parent. The baker has no ground transform. It reads the picture back once, so call it after loading. Await the result with `groundsjs/nodes`.
 
 ```js
 ground.setContacts([pavilionShape, bakeContacts(renderer, [statue, steps], { size: [16, 16] })])
@@ -210,7 +224,7 @@ A plant library that thins its plants with distance can hand the ground a cover,
 ```js
 const cover = {
   near: 6, far: 20,            // metres from the camera: plants start to thin, plants are gone
-  colour(x, z, out) {          // linear red, green, blue and share of covered ground, 0 to 1
+  colour(x, z, out) {          // linear RGB and the fraction of covered ground from 0 to 1
     out[0] = 0.10; out[1] = 0.16; out[2] = 0.05; out[3] = 0.9
   }
 }
@@ -242,7 +256,7 @@ street.update(camera); kerb.update(camera) // before each frame
 | `mask` | none | Keeps the stones whose centre returns `true`: buildings, covers, changes of surface |
 | `cut` | `false` | Trims stones to the edge of the mask instead of keeping them whole, shortened and if need be split along their length |
 | `look` | none | `(x, z, random)` returns `{ tone, tint, damp, wear, sink }` for a stone. `sink` in metres |
-| `material` | own | Share one from `createPavingMaterial({ roughness, bump })` |
+| `material` | own | A shared `createPavingMaterial({ roughness, bump })` samples grain and bumps in world XZ. Omit it to keep the pattern attached when moving or rotating the paving group |
 | `chunk`, `near` | `9`, `16` | Edge of a chunk. Within `near` metres stones have 56 triangles, beyond it 12 |
 | `seed`, `castShadow` | `1`, `false` | Variation and shadows |
 

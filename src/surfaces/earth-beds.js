@@ -1,7 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
-// Changed baked pigments to use linear colour samples.
+// Restored the sulphur threshold after converting the baked pigment to linear light.
 import { slipFront } from './earth-slip.js'
 import { debris, fragmentFinish } from './earth-debris.js'
 import { hash4 } from '../hash.js'
@@ -1242,7 +1242,7 @@ const thermalBed = baked('hotEarth', 'Hot earth', .033, (x, z) => {
   finish: fragmentFinish + `
     if(gState.x<0.) s.colour*=vec3(1.34,.97,.78);
     else {
-      float sulphur=smoothstep(.57,.84,bakedPixel.b);
+      float sulphur=smoothstep(.57,.84,sqrt(bakedPixel.b));
       vec3 scale=gTex(p*2.39+.34*stain.rg,2.39);
       float vein=smoothstep(.04,.19,abs(fract(gWp.y*39.+.87*scale.g+.89*grit.b+.29*sin(19.*p.x+14.*p.y))-.5));
       s.ao*=1.-sulphur*.54*(1.-vein)*smoothstep(.31,.67,scale.r);

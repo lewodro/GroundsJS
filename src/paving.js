@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Changed paving detail and distance checks to follow the paving group.
 // Setts, slabs and kerbs laid stone by stone along a line, instanced in chunks with two levels of detail. Metres, y up.
+import { checkScale, groundFrame } from './lighting.js'
 import { BufferAttribute, BufferGeometry, Color, DataTexture, Group, InstancedBufferAttribute, InstancedMesh, LinearFilter, LinearMipmapLinearFilter, Matrix4, MeshStandardMaterial, RepeatWrapping, RGBAFormat, Vector3 } from 'three'
 
 function stream(seed) {
@@ -93,7 +94,7 @@ function pavingMaterial({ roughness = 0.86, bump = 0.5, ...options } = {}, local
   const m = new MeshStandardMaterial({ vertexColors: true, roughness, ...options }), map = { value: grain() }
   // Generated paving follows its group. A standalone host uses world coordinates.
   const point = local ? 'pavePoint' : '(modelMatrix * pavePoint)'
-  const basis = local ? 'modelViewMatrix' : 'viewMatrix'
+  const basis = local ? groundFrame : 'mat3(viewMatrix)'
   m.onBeforeCompile = s => {
     s.uniforms.stoneGrain = map
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n#ifdef USE_INSTANCING\nattribute vec2 stoneState;\n#endif\nvarying vec2 vStone; varying vec3 vPave;')
@@ -107,7 +108,7 @@ function pavingMaterial({ roughness = 0.86, bump = 0.5, ...options } = {}, local
         paveRough = clamp(${roughness.toFixed(3)} + (pb.a - .5) * .3 + (pc.b - .5) * .16 - .3 * vStone.y - .55 * damp, .12, 1.);`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = paveRough;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        normal = normalize(normal + mat3(${basis}) * vec3(pc.a - .5 + (pb.b - .5) * .6, 0., pc.b - .5 + (pb.a - .5) * .6) * ${bump.toFixed(3)});`)
+        normal = normalize(normal + ${basis} * vec3(pc.a - .5 + (pb.b - .5) * .6, 0., pc.b - .5 + (pb.a - .5) * .6) * ${bump.toFixed(3)});`)
     if (local) s.fragmentShader = 'uniform mat4 modelViewMatrix;\n' + s.fragmentShader
   }
   m.customProgramCacheKey = () => `paving-${roughness}-${bump}-${local}`
@@ -225,6 +226,7 @@ export function createPaving({ kind = 'setts', line, band = [-1, 1], height = ()
     group, material: skin, stones, get count() { return stones.length },
     /** Swaps chunks between full stones and plain ones by the distance to the camera. */
     update(camera) {
+      checkScale(group)
       group.worldToLocal(camera.getWorldPosition(eye))
       for (const p of parts) { const close = eye.distanceTo(p.centre) - p.reach < near; p.near.visible = close; p.far.visible = !close }
     },

@@ -9,6 +9,29 @@ import * as gl from 'groundsjs'
 import * as nodes from 'groundsjs/nodes'
 import { build, maps } from './build.mjs'
 
+test('a plough mask stays alive until the last node clone releases it', () => {
+  for (const reverse of [false, true]) {
+    const material = nodes.ploughMaterial(new MeshStandardNodeMaterial(), { far: 4, mask: () => 1 })
+    const copy = material.clone(), next = copy.clone()
+    const geo = new PlaneGeometry()
+    const texture = m => build(new Mesh(geo, m)).builder.uniforms.fragment.find(u => u.node.value?.isDataTexture).node.value
+    const mask = texture(material)
+    assert.equal(texture(copy), mask)
+    assert.equal(texture(next), mask)
+    let releases = 0
+    mask.addEventListener('dispose', () => releases++)
+    const order = reverse ? [next, copy, material] : [material, copy, next]
+    for (const m of order.slice(0, 2)) {
+      m.dispose()
+      assert.equal(releases, 0)
+      assert.equal(texture(order[2]), mask)
+    }
+    order[2].dispose()
+    assert.equal(releases, 1)
+    geo.dispose()
+  }
+})
+
 test('all four masks, weather, deposits and contacts are the same fields used by the original renderer', () => {
   const options = {
     layers: ['sand', { surface: 'pavers', mask: x => 0.3 + x, angle: -0.81, scale: 1.36 },

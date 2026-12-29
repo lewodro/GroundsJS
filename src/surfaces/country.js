@@ -422,7 +422,8 @@ function trail(name, title) {
         vec2 below=p-.023*gV.xz;
         vec3 silt=gTex(below*.39,.39);
         // Refract two oblique scales through the unique snow and dirt field.
-        vec2 shift=vec2(bakedPixel.r,stain.b);
+        // The dirt mask uses the original red channel as a noise offset.
+        vec2 shift=vec2(sqrt(bakedPixel.r),stain.b);
         vec3 gritBed=gTex(mat2(.8,.6,-.6,.8)*below*5.91+.64*silt.gb+.46*shift,5.91);
         vec3 dust=gTex(mat2(.3846,-.9231,.9231,.3846)*below*11.37+.4*shift,11.37);
         float trapped=smoothstep(.58,.8,silt.r*.26+gritBed.b*.43+dust.g*.31+.17*bank-.045);

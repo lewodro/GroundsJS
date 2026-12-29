@@ -96,9 +96,10 @@ export interface ReactiveGround extends Deformation {
   group: Group
   mesh: Mesh<import('three').BufferGeometry, ShaderMaterial>
   uniforms: ShaderMaterial['uniforms']
-  setSun(direction: Vector3, direct?: ColorRepresentation, ambient?: ColorRepresentation): void
+  /** Call without arguments to restore the selected lighting mode. */
+  setSun(direction?: Vector3, direct?: ColorRepresentation, ambient?: ColorRepresentation): void
   update(camera?: Pick<Camera, 'position'>): void
 }
-export interface ReactiveGroundOptions extends DeformationOptions { sun?: Vector3 }
+export interface ReactiveGroundOptions extends DeformationOptions { sun?: Vector3; light?: 'scene' | 'daylight' }
 export function createDeformation(options?: DeformationOptions): Deformation
 export function createReactiveGround(options?: ReactiveGroundOptions): ReactiveGround

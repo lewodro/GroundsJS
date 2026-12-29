@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Changed map resolution for native modules and bundles.
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, RGBAFormat, SRGBColorSpace, TextureLoader } from 'three'
-import { textureURLs } from './texture-source.js'
+import { textureURLs } from './texture-urls.js'
 
 function noisePixels(size, seed) {
   let s = seed
@@ -38,12 +38,23 @@ export function noiseTexture(size = 256, seed = 7) {
 }
 
 /** Loads the supplied maps or the same three files from a directory URL. */
-export async function loadTextures(base, anisotropy = 8) {
+export function loadTextures(base, anisotropy) {
+  return loadMaps(base, anisotropy, textureURLs)
+}
+
+export async function loadMaps(base, anisotropy = 8, defaults) {
   const loader = new TextureLoader()
   const dir = base === undefined ? null : String(base)
-  const urls = dir === null ? textureURLs() : ['gravel', 'gravel-normal', 'lawn'].map(name =>
-    dir + (dir && !dir.endsWith('/') ? '/' : '') + name + '.webp')
-  const [gravel, gravelNormal, lawn] = await Promise.all(urls.map(url => loader.loadAsync(url)))
+  let maps
+  try {
+    const urls = dir === null ? defaults() : ['gravel', 'gravel-normal', 'lawn'].map(name =>
+      dir + (dir && !dir.endsWith('/') ? '/' : '') + name + '.webp')
+    maps = await Promise.all(urls.map(url => loader.loadAsync(url)))
+  } catch (cause) {
+    if (dir !== null) throw cause
+    throw new Error('GroundsJS could not load its WebP maps. Use loadTextures(baseUrl) with the URL of the textures directory.', { cause })
+  }
+  const [gravel, gravelNormal, lawn] = maps
   for (const t of [gravel, gravelNormal, lawn]) { t.wrapS = t.wrapT = RepeatWrapping; t.anisotropy = anisotropy }
   gravel.colorSpace = lawn.colorSpace = SRGBColorSpace
   return { gravel, gravelNormal, lawn, dispose() { gravel.dispose(); gravelNormal.dispose(); lawn.dispose() } }

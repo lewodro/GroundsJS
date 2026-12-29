@@ -1,10 +1,11 @@
 // Modified to include the field way presets.
 import { Mesh, NoColorSpace, PerspectiveCamera, SRGBColorSpace, Texture } from 'three'
 import { bakeLayer } from '../src/surfaces/bake.js'
-import { getSurface } from '../src/index.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createGrounds, createSurfaceMaterial, createSurfaces, transition, groundPresets, surfaceNames } from '../src/index.js'
+import { campGround, createGrounds, createSurfaceMaterial, createSurfaces, getSurface, transition, groundPresets, surfaceNames } from '../src/index.js'
+
+const decode = value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4
 
 test('weather responds to shelter, wear and drainage and releases its map', () => {
   const weather = { edge: (x) => x, wear: (_, z) => +(z > 0), drainage: (x) => +(x < 0), litter: 1 }
@@ -43,10 +44,31 @@ test('baked colour filters in linear light while packed masks and alpha stay lin
   const bake = surface => bakeLayer({ ...layer, surface }, [2, 1], [0, 0])
   const colour = bake(source)
   assert.equal(colour.colorSpace, SRGBColorSpace)
-  assert.deepEqual([...colour.image.data], [0, 0, 0, 128, 188, 188, 188, 128])
+  assert.deepEqual([...colour.image.data], [0, 0, 0, 128, 187, 187, 187, 128])
+  const bakedSurfaces = new Map()
   for (const name of surfaceNames()) {
     const surface = getSurface(name)
-    if (surface.paint) assert.doesNotMatch(surface.glsl, /bakedPixel\.rgb\s*\*\s*bakedPixel\.rgb/, name)
+    if (surface.paint) bakedSurfaces.set(surface.name, surface)
+  }
+  for (const options of Object.values(groundPresets))
+    for (const layer of options.layers ?? []) {
+      const source = layer.surface ?? layer
+      const surface = typeof source === 'string' ? getSurface(source) : source
+      if (surface?.paint) bakedSurfaces.set(surface.name, surface)
+    }
+  for (const surface of bakedSurfaces.values()) {
+    assert.equal(/bakedPixel\.rgb\s*\*\s*bakedPixel\.rgb/.test(surface.glsl), !!surface.dataMap, surface.name)
+    // Compare the actual centre texel against the published byte packing for each paint function.
+    const { pitch, paint } = surface
+    const map = bakeLayer({ ...layer, surface }, [pitch, pitch], [0, 0])
+    const { rgb, gain } = paint(0, 0, pitch)
+    const bytes = Uint8ClampedArray.from([rgb >> 16, rgb >> 8 & 255, rgb & 255], x => x * Math.sqrt(gain))
+    for (const [i, byte] of bytes.entries()) {
+      const stored = map.image.data[i]
+      if (surface.dataMap) assert.equal(stored, byte, surface.name)
+      else assert.ok(Math.abs(decode(stored / 255) - (byte / 255) ** 2) < .0043, surface.name)
+    }
+    map.dispose()
   }
   colour.dispose()
   for (const surface of [getSurface('roadAsphalt'), getSurface('crackedClay'),
@@ -56,6 +78,42 @@ test('baked colour filters in linear light while packed masks and alpha stay lin
     assert.deepEqual([...mask.image.data.slice(0, 3)], [128, 64, 32])
     mask.dispose()
   }
+})
+
+test('linear-light pigment textures decode to the published squared byte values', () => {
+  for (const gain of [0.25, 1, 1.44]) {
+    const source = { ...getSurface('clinker'), pitch: 1, relief: 0.1,
+      paint: x => ({ rgb: (Math.round(x + 127.5) << 16) | 0x0080ff, gain, depth: -0.1 }) }
+    const texture = bakeLayer({ surface: source, scale: 1, cos: 1, sin: 0 }, [256, 1], [0, 0])
+    for (let byte = 0; byte <= 255; byte++) {
+      const published = new Uint8ClampedArray(1)
+      published[0] = byte * Math.sqrt(gain)
+      const expected = (published[0] / 255) ** 2
+      const actual = decode(texture.image.data[byte * 4] / 255)
+      assert(Math.abs(actual - expected) < 0.0043, `${gain}:${byte}:${actual}:${expected}`)
+    }
+    texture.dispose()
+  }
+})
+
+test('pigment channels used as coordinates or thresholds retain their published range', () => {
+  const surfaces = [...surfaceNames().map(getSurface), campGround().layers[0].surface]
+  for (const surface of surfaces) {
+    if (!surface.paint || surface.dataMap) continue
+    const code = surface.glsl.replace(/sqrt\(bakedPixel\.[rgb]\)/g, '')
+    assert.ok(!/bakedPixel\.[rgb]{1,2}\b/.test(code), surface.name)
+  }
+  assert.ok(getSurface('ruttedIce').glsl.includes('vec2 shift=vec2(sqrt(bakedPixel.r),stain.b)'))
+})
+
+test('hot-earth sulphur threshold recovers the published channel range', () => {
+  const surface = getSurface('hotEarth')
+  assert.match(surface.glsl, /float sulphur=smoothstep\(\.57,\.84,sqrt\(bakedPixel\.b\)\)/)
+})
+
+test('camp grass threshold compares the published sRGB channel difference', () => {
+  const source = campGround().layers[0].surface.glsl
+  assert.match(source, /smoothstep\(\.03,\.13,sqrt\(bakedPixel\.g\)-sqrt\(bakedPixel\.b\)\)/)
 })
 
 test('rotated and repeated layers own distinct filtered bakes', () => {

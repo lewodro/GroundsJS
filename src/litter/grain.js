@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
 // Modified for lit leaf margins, branching veins and silt on pressed leaves.
-// Evaluate veins on the curled blade itself. Local coordinates stay attached
-// to the instance, while pores follow the moving bed.
+// Evaluate veins on the curled blade itself. Instanced bed coordinates include
+// each LOD tile offset while remaining local to a moved or rotated ground.
 export function grain(shader, laid = false) {
   const varying='varying vec3 vPiece, vBed; varying float vBlade, vPressed;\n'
   const attributes=laid?'#ifndef USE_INSTANCING\nattribute vec3 leafState;\n#endif\n':'attribute float blade;\n'
@@ -31,11 +31,14 @@ export function grain(shader, laid = false) {
     '#include <begin_vertex>', `#include <begin_vertex>
     ${piece}
     #ifdef USE_INSTANCING
+      // Litter LOD meshes cancel their parent tile offset; instance matrices
+      // contain the full ground-local position used by bed grain.
       vBed=(instanceMatrix*vec4(position,1.)).xyz;
     #else
       vBed=position;
     #endif`)
   shader.fragmentShader=varying+`
+    uniform mat4 modelViewMatrix;
     float speck(vec2 p){
       vec3 q=fract(p.xyx*.1031);
       q+=dot(q,q.yzx+33.33);
@@ -200,7 +203,8 @@ export function grain(shader, laid = false) {
     diffuseColor.rgb*=mix(1.,mark,closeUp);`).replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
     // Convert millimetre-scale bark height to a view-space surface
     // gradient. Derivatives are evaluated before the blade test.
-    vec3 du=dFdx(-vViewPosition),dv=dFdy(-vViewPosition);
+    float bedScale=length(modelViewMatrix[0].xyz);
+    vec3 du=dFdx(-vViewPosition)/bedScale,dv=dFdy(-vViewPosition)/bedScale;
     vec2 dh=vec2(dFdx(relief),dFdy(relief));
     if(vBlade<0. || wax>0.){
       vec3 a=cross(dv,normal),b=cross(normal,du);

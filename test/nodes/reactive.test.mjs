@@ -9,6 +9,74 @@ import { vec4 } from 'three/tsl'
 import * as gl from 'groundsjs'
 import * as nodes from 'groundsjs/nodes'
 import { build } from './build.mjs'
+import { AmbientLight, DirectionalLight, Group, HemisphereLight, PerspectiveCamera, PointLight, RectAreaLight, Scene, SpotLight } from 'three'
+
+test('scene lights choose the same shadow key and retain every supported fill', () => {
+  for (const api of [gl, nodes]) {
+    const g = api.createReactiveGround({ resolution: 128, light: 'scene' })
+    try {
+      const camera = new PerspectiveCamera(), u = g.uniforms
+      const fill = new DirectionalLight(0x0000ff, Math.PI), key = new DirectionalLight(0xff0000, Math.PI)
+      key.position.set(0, 2, 1)
+      key.castShadow = true
+      const scene = new Scene().add(g.group, fill, key, new HemisphereLight(), new HemisphereLight(),
+        new AmbientLight(0x00ff00, Math.PI / 2), new AmbientLight(0x00ff00, Math.PI / 2),
+        new PointLight(0xff00ff, 2, 6), new SpotLight(0x0000ff, 2, 7))
+      scene.updateMatrixWorld()
+      const draw = () => g.mesh.onBeforeRender(null, scene, camera)
+      draw()
+      assert.deepEqual(u.sunlight.value.toArray(), [1, 0, 0])
+      assert.ok(u.groundSun.value.distanceTo(key.position.clone().normalize()) < 1e-6)
+      assert.deepEqual(u.skylight.value.toArray(), [0, 1, 0])
+      assert.equal(u.lightCount.value, 5)
+      const records = u.groundLights.value
+      assert.deepEqual([3, 19, 35, 51, 67].map(i => records[i]), [0, 1, 1, 2, 3])
+      g.setSun(key.position, 0, 0)
+      draw()
+      assert.deepEqual(u.sunlight.value.toArray(), [0, 0, 0])
+      assert.deepEqual(u.skylight.value.toArray(), [0, 0, 0])
+      g.setSun(key.position)
+      draw()
+      assert.deepEqual(u.sunlight.value.toArray(), [1, 0, 0])
+      g.setSun()
+      key.visible = false
+      draw()
+      assert.deepEqual(u.sunlight.value.toArray(), [0, 0, 1])
+      if (api === nodes) for (const backend of ['webgl', 'webgpu']) {
+        const { fragment, builder } = build(g.mesh, backend)
+        assert.ok(builder.uniforms.fragment.some(u => u.node.value === records))
+        assert.match(fragment, /4 \* groundLoop\d+/)
+        assert.ok(!fragment.includes('undefined'))
+      }
+    } finally { g.dispose() }
+  }
+})
+
+test('scene lighting warns once and restores daylight when no supported light is visible', t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const g = nodes.createReactiveGround({ resolution: 128, light: 'scene' })
+  const camera = new PerspectiveCamera()
+  const key = new DirectionalLight(0xffffff, Math.PI)
+  const hidden = new Group().add(new AmbientLight())
+  hidden.visible = false
+  key.layers.set(1)
+  try {
+    const scene = new Scene().add(g.group, hidden, key, new RectAreaLight())
+    const draw = () => g.mesh.onBeforeRender(null, scene, camera)
+    draw()
+    draw()
+    assert.equal(warn.mock.callCount(), 1)
+    assert.match(warn.mock.calls[0].arguments[0], /daylight/)
+    assert.equal(g.uniforms.sceneActive.value, false)
+    assert.deepEqual(g.uniforms.sunlight.value.toArray(), [1.13, 1.04, .91])
+    camera.layers.enable(1)
+    draw()
+    assert.equal(g.uniforms.sceneActive.value, true)
+    key.visible = false
+    draw()
+    assert.equal(warn.mock.callCount(), 1)
+  } finally { g.dispose() }
+})
 
 test('height readback bypasses fog on a linear float target', () => {
   const ground = nodes.createReactiveGround({ size: 4, resolution: 128 })
@@ -37,7 +105,8 @@ test('baked soles, wheel beds and water use the original imprint grid', () => {
     const water = b.group.getObjectByName('grounds-water')
     const shader = { uniforms: {}, vertexShader: '', fragmentShader: '#include <normal_fragment_begin>' }
     a.group.getObjectByName('grounds-water').material.onBeforeCompile(shader)
-    assert.ok(shader.fragmentShader.includes('mat3(modelViewMatrix)*vec3(wave'), 'imprint ripples must turn with the pool')
+    assert.ok(shader.fragmentShader.includes('(mat3(modelViewMatrix)*(1./length(modelViewMatrix[0].xyz)))*vec3(wave'),
+      'imprint ripples turn with the pool and keep their slope under uniform scale')
     for (const backend of ['webgl', 'webgpu']) {
       assert.match(build(b.mesh, backend).fragment, /groundNormal/)
       assert.match(build(water, backend).fragment, /= indirectSpecular;[\s\S]+1\.65 - /)

@@ -40,11 +40,13 @@ function close() {
 }
 ```
 
-All lengths are metres. The square is centred at world zero. X varies fastest in each field array. Use `index(x,z)` for the nearest cell. `depth` measures mobile mud, `solid` the signed bed change, `wet` recent flooding and `u,v` horizontal velocity in m/s. Source rates are m³/s. Change `inlet.rate` to stop or resume supply. The default substrate is flat. Stamp the substrate before stepping. The solver samples stamps each tick and returns the combined height, normal and wetness through `flow.at` and `flow.surfaceAt`. Optional `attach()` installs these queries on a writable bed until detached. Use one overlay per bed. The original stamp history remains separate. Render the flow mesh in the patch, avoiding overlapping substrate meshes. Its resolution limits how well it shows narrow cuts.
+All lengths are metres. The square is centred at the local origin. X varies fastest in each field array. Use `index(x,z)` for the nearest cell. `depth` measures mobile mud, `solid` the signed bed change, `wet` recent flooding and `u,v` horizontal velocity in m/s. Source rates are m³/s. Change `inlet.rate` to stop or resume supply. The default substrate is flat. Stamp the substrate before stepping. The solver samples stamps each tick and returns the combined height, normal and wetness through `flow.at` and `flow.surfaceAt`. Optional `attach()` installs these queries on a writable bed until detached. Use one overlay per bed. The original stamp history remains separate. Render the flow mesh in the patch, avoiding overlapping substrate meshes. Its resolution limits how well it shows narrow cuts.
 
 Bodies take kind, X, Z, length, radius and optional angle in radians from +X towards +Z. Set `held` and write X, Z and angle before each step for a moving obstacle. Clear it to release. Add returns null at capacity (4096 by default). The optional `onImpact(a,b)` reports fast contact and `onImmersion(body,depth)` reports first half-radius immersion. A host can use those events to trigger sound or spray.
 
-One view per field. The surface uses the first directional light, the first hemisphere light and ambient light. With those lights off, the surface is dark. Move or turn the upright view group at unit scale. The simulation, debris and probes use group coordinates.
+Use one view per field. You can move, rotate and uniformly scale the view group. Use a positive scale on the group and its parents. The simulation, debris and probes use group coordinates.
+
+`createFlowView(flow, renderer)` and the numeric third argument keep the built-in daylight. To light the surface from the scene, use `createFlowView(flow, renderer, { light: 'scene', side: flow.resolution })`. The optional `side` sets the render grid just like the numeric argument. Both backends use the first visible shadow-casting directional light in scene order, falling back to the first visible directional light. They add all ambient lights and up to eight more directional, hemisphere, point or spot lights as diffuse fill. Camera layers apply. If the scene has only an environment map, area lights or no supported lights, the view warns once and uses daylight. A visible light with zero intensity still counts.
 
 WebGL 2 needs EXT_color_buffer_float and OES_texture_float_linear. Without a view the same CPU simulation and queries work headlessly. Keep the output object for repeated probes. Grids, instance buffers, phase fields and scratch vectors are reused. Creating bodies, sources or probes allocates. Three and browser allocations have not been profiled.
 
@@ -71,7 +73,7 @@ After `surface.update()`, bind `surface.surfaceMap` as a sampler for a host shad
 
 ```glsl
 float n = float(textureSize(surfaceMap, 0).x);
-vec2 uv = vec2(.5) + (worldXZ / size) * (1. - 1. / n);
+vec2 uv = vec2(.5) + (localXZ / size) * (1. - 1. / n);
 float y = texture(surfaceMap, uv).r;
 ```
 

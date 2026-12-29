@@ -1,7 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
-// Added an optional fog node for raw height tests.
+// Added controls for fog and devices without float32 filtering.
 // Exercise Three's real code generators in Node. No canvas context, driver,
 // device request, render loop or browser is needed for either backend.
 import {
@@ -12,10 +12,10 @@ import { lights } from 'three/tsl'
 
 // Exercise the real render-state APIs. Tests substitute only draw calls
 // and readback. The renderer never requests a device or a GL context.
-export function rendererFor(backend = 'webgpu') {
+export function rendererFor(backend = 'webgpu', { float32Filterable = true } = {}) {
   const renderer = new WebGPURenderer({ canvas: { width: 96, height: 96 }, forceWebGL: backend === 'webgl' })
   renderer._initialized = true
-  renderer.hasFeature = name => name === 'float32-filterable'
+  renderer.hasFeature = name => float32Filterable && name === 'float32-filterable'
   renderer.backend.extensions = { has: () => true }
   renderer.backend.setScissorTest = () => {}
   renderer.render = () => { throw new Error('Unexpected draw') }
@@ -31,10 +31,10 @@ export function maps() {
   return { gravel: tile(), gravelNormal: tile(), lawn: tile() }
 }
 
-export function build(mesh, backend = 'webgpu', target = null, shadows = false, fog = null) {
+export function build(mesh, backend = 'webgpu', target = null, shadows = false, fog = null, { float32Filterable = true, sceneLights } = {}) {
   const gl = backend === 'webgl'
   const renderer = new WebGPURenderer({ canvas: { width: 96, height: 96 }, forceWebGL: gl })
-  renderer.hasFeature = name => name === 'float32-filterable'
+  renderer.hasFeature = name => float32Filterable && name === 'float32-filterable'
   renderer.hasCompatibility = () => true
   renderer._bindings = { getSharedBindGroup: group => group }
   renderer.backend.capabilities = { getUniformBufferLimit: () => 65536 }
@@ -47,7 +47,7 @@ export function build(mesh, backend = 'webgpu', target = null, shadows = false, 
   builder.fogNode = fog
   const sun = new DirectionalLight()
   sun.castShadow = renderer.shadowMap.enabled = shadows
-  builder.lightsNode = lights([new HemisphereLight(), sun])
+  builder.lightsNode = lights(sceneLights ?? [new HemisphereLight(), sun])
   builder.build()
   return { vertex: builder.vertexShader, fragment: builder.fragmentShader, builder }
 }

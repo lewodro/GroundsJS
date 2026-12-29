@@ -71,10 +71,12 @@ export interface Flow {
   step(seconds?: number): void
 }
 export function createFlow(options?: FlowOptions): Flow
+/** A numeric side still selects the display grid with built-in daylight. */
+export interface FlowViewOptions { side?: number; light?: 'scene' | 'daylight' }
 export function createFlowView(
   flow: Flow,
   renderer: WebGLRenderer,
-  side?: number,
+  options?: number | FlowViewOptions,
 ): {
   group: Group
   update(): void

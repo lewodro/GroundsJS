@@ -85,13 +85,15 @@ ground.update(camera, seconds)
 ball.position.y = (ground.at(ball.position.x, ball.position.z) ?? 0) + radius
 ```
 
-Vite includes the three WebP maps in a production build. With esbuild, enable file imports for the maps and serve the output next to the page, or set `--public-path` to its URL.
+Vite and webpack 5 resolve the three WebP maps from the package. With an older Vite setup that moves dependencies into a custom cache, add `optimizeDeps: { exclude: ['groundsjs'] }` if the dev server misses the files. For Rollup, use `nodeResolve()` from `@rollup/plugin-node-resolve` and `importMetaAssets()` from `@web/rollup-plugin-import-meta-assets` in the plugins list.
+
+With esbuild, enable file imports for bundled maps. Serve the emitted files alongside the JavaScript or set `--public-path` to their URL.
 
 ```sh
 npx esbuild main.js --bundle --format=esm --conditions=grounds-assets --loader:.webp=file --outdir=dist
 ```
 
-To serve your own copies, use `loadTextures('/assets/grounds')` with or without the final slash. The esbuild condition and file loader are only needed for bundled maps.
+A plain import map can point to the package's `src/index.js` or `src/nodes/index.js` with `textures/` next to `src/`. A CDN that bundles the code into a different directory can lose those relative URLs. In that case use `loadTextures(baseUrl)` with a directory containing `gravel.webp`, `gravel-normal.webp` and `lawn.webp`. Both `loadTextures('/assets/grounds')` and `loadTextures('/assets/grounds/')` work. No special bundler condition is needed for an explicit directory.
 
 Blend surfaces from the collection:
 
@@ -129,7 +131,7 @@ await renderer.compileAsync(scene, camera) // Once before showing the scene
 renderer.render(scene, camera)
 ```
 
-The run for the first WebGPU release passed **250 of 250 image comparisons** on an RTX 3080 Laptop with Chrome 159 and Three r187. On a 0–255 scale, WebGPU’s highest RGB mean absolute errors were 2.466 for ash stripes and 1.926 for volcanic rock. The next highest was 0.782. WebGL2 nodes peaked at 0.070. These results predate the current shading and texture changes. See the [shader inventory and measurements](docs/NODES.md#parity-notes).
+The run for the first WebGPU release passed **250 of 250 image comparisons** on an RTX 3080 Laptop with Chrome 159 and Three r187. On a 0–255 scale, WebGPU’s highest RGB mean absolute errors were 2.466 for ash stripes and 1.926 for volcanic rock. The next highest was 0.782. WebGL2 nodes peaked at 0.070. These results predate the current shading, placement and texture changes. Hardware image checks for those changes are pending. See the [shader inventory and measurements](docs/NODES.md#parity-notes).
 
 The node entry remains **experimental** because hardware validation covers one GPU, browser and Three.js revision. “Compared” refers to the default catalogue scenes in that run. Other options also have offline shader tests.
 
@@ -194,7 +196,7 @@ Keep the three WebP maps in `textures/` next to `src/`, or pass their directory 
 
 ## Moss, lichen and algae
 
-Choose `weather.growth` when creating a surface. Set `moss` for cushions and shoots or `algae` for a film. Moisture, shade, age and wear accept values from 0 to 1 or functions of world coordinates in metres. The underlying surface still determines the footstep sound.
+Choose `weather.growth` when creating a surface. Set `moss` for cushions and shoots or `algae` for a film. Moisture, shade, age and wear accept values from 0 to 1 or functions of X and Z in metres. Generated grounds use group coordinates. Standalone surface materials use world coordinates. The underlying surface still determines the footstep sound.
 
 ```js
 import { createSurfaces } from 'groundsjs'
