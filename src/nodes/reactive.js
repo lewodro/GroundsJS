@@ -13,8 +13,8 @@ export function createReactiveGround(options) {
   const result = reactive(options)
   const sync = result.mesh.onBeforeRender
   let active, adapter
-  function upload(renderer) {
-    if (!renderer) return sync()
+  function upload(renderer, scene, camera) {
+    if (!renderer) return sync(renderer, scene, camera)
     if (active !== renderer) {
       active = renderer
       // WebGPURenderer copies between resident textures. The source view
@@ -29,7 +29,7 @@ export function createReactiveGround(options) {
       }
     }
     adapter.dirty = false
-    sync(adapter)
+    sync(adapter, scene, camera)
   }
   for (const mesh of result.group.children) {
     mesh.material = radianceMaterial(mesh.material, displacement, fragment, !!mesh.isInstancedMesh, 'vAt', 'vNormalGround')

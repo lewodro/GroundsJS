@@ -11,8 +11,8 @@ import type { CarriagewayPathPlan, PathBuildResult, LayRoadOptions as BaseLayRoa
 export type * from '../index.js'
 export type * from '../flow/index.js'
 export { createFlow } from '../flow/index.js'
-export function createFlowView(flow: FlowAPI.Flow, renderer: WebGPURenderer, side?: number): ReturnType<typeof FlowAPI.createFlowView>
-export { getSurface, registerSurface, surfaceNames, loadTextures, QUALITY } from '../index.js'
+export function createFlowView(flow: FlowAPI.Flow, renderer: WebGPURenderer, options?: number | FlowAPI.FlowViewOptions): ReturnType<typeof FlowAPI.createFlowView>
+export { getSurface, registerSurface, surfaceNames, loadTextures, readField, QUALITY } from '../index.js'
 export { createGrounds, ellipse, polygon, corridor, union, maskOf, transition, splash, createWays } from '../index.js'
 export { pavingKinds, buildPath, pathKinds, roadOnBridge, createDrainCut, drainAlongRoad } from '../index.js'
 export { createDeformation, groundPresets, campGround, growthModes } from '../index.js'
@@ -20,30 +20,38 @@ export { createDeformation, groundPresets, campGround, growthModes } from '../in
 export interface Ground extends Omit<GL.Ground, 'mesh'> {
   mesh: Mesh<BufferGeometry, MeshStandardNodeMaterial>
 }
-export interface SurfacesGround extends Omit<GL.SurfacesGround, 'mesh'> {
+export type SurfacesGround = Omit<GL.SurfacesGround, 'mesh' | 'grid'> & {
   mesh: Mesh<BufferGeometry, MeshStandardNodeMaterial>
-}
+} & (Regular | WithGrid)
 export interface SurfaceMaterial extends Omit<GL.SurfaceMaterial, 'material'> {
   material: MeshStandardNodeMaterial
 }
-export interface CreateSurfacesOptions extends GL.CreateSurfacesOptions {
+export interface CreateSurfacesOptions extends Omit<GL.CreateSurfacesOptions, 'material'> {
   material?: MeshStandardMaterial | MeshStandardNodeMaterial
 }
-export interface CreateLitterOptions extends GL.CreateLitterOptions {
+export interface CreateLitterOptions extends Omit<GL.CreateLitterOptions, 'material'> {
   material?: MeshStandardMaterial | MeshStandardNodeMaterial
 }
 export interface SurfaceMaterialOptions extends Omit<GL.SurfaceMaterialOptions, 'material'> {
   material?: MeshStandardMaterial | MeshStandardNodeMaterial
 }
 
+type WithImprints = { imprints: Exclude<CreateSurfacesOptions['imprints'], false | undefined> }
+type WithGrid = { readonly grid: GL.GroundGrid }
+type Regular = { readonly grid?: undefined }
+export function createSurfaces(options: CreateSurfacesOptions & WithImprints): SurfacesGround & WithGrid
+export function createSurfaces(options: CreateSurfacesOptions & { imprints?: false }): SurfacesGround & Regular
 export function createSurfaces(options: CreateSurfacesOptions): SurfacesGround
 export function createGround(options: GL.CreateGroundOptions): Ground
 export interface ReactiveGround extends Omit<GL.ReactiveGround, 'mesh'> {
   mesh: Mesh<BufferGeometry, NodeMaterial>
 }
 export function createReactiveGround(options?: GL.ReactiveGroundOptions): ReactiveGround
+export function createLitter(options: CreateLitterOptions & WithImprints): SurfacesGround & WithGrid
+export function createLitter(options?: CreateLitterOptions & { imprints?: false }): SurfacesGround & Regular
 export function createLitter(options?: CreateLitterOptions): SurfacesGround
-export function createStoneField(options?: NonNullable<Parameters<typeof GL.createStoneField>[0]> & Pick<CreateSurfacesOptions, 'material'>): SurfacesGround
+/** The supplied material shades the joint bed. */
+export function createStoneField(options?: Omit<NonNullable<Parameters<typeof GL.createStoneField>[0]>, 'material'> & Pick<CreateSurfacesOptions, 'material'>): SurfacesGround & Regular
 export interface CreatePavingOptions extends Omit<GL.CreatePavingOptions, 'material'> {
   material?: MeshStandardMaterial | MeshStandardNodeMaterial
 }
@@ -60,7 +68,7 @@ export function createSurfaceMaterial(options: SurfaceMaterialOptions): SurfaceM
 export function ploughMaterial(material: MeshStandardMaterial | MeshStandardNodeMaterial, options?: GL.PloughMaterialOptions): MeshStandardNodeMaterial
 export function bakeContacts(renderer: WebGPURenderer, objects: readonly Object3D[], options: GL.BakeContactsOptions): Promise<GL.BakedContacts>
 
-export function createGroundDepth(ground: SurfacesGround, options?: { quality?: GL.QualityLevel }): {
+export function createGroundDepth(ground: SurfacesGround & Regular, options?: { quality?: GL.QualityLevel }): {
   setEnabled(on: boolean): void
   invalidate(): void
   /** Supply the destination view to populate pages and compile the ground before adding its group. */

@@ -7,6 +7,7 @@ import * as T from 'three/tsl'
 import { readRecipe } from './recipe.js'
 import { stage } from './graph.js'
 import { connections } from './material.js'
+import { ownMaterial } from '../ownership.js'
 
 export function requireRenderer(renderer) {
   if (!renderer?.isWebGPURenderer || !renderer.initialized)
@@ -64,6 +65,6 @@ export function gridPass(source, coordinate = T.screenCoordinate, reads) {
     return first
   })()
   material.fragmentNode = others.length ? T.outputStruct(result, ...others) : result
-  source.addEventListener('dispose', () => material.dispose())
+  ownMaterial(source).bind(material, false)
   return material
 }

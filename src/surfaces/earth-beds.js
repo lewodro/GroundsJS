@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Restored the sulphur threshold after converting the baked pigment to linear light.
 import { slipFront } from './earth-slip.js'
 import { debris, fragmentFinish } from './earth-debris.js'
 import { hash4 } from '../hash.js'
@@ -786,7 +787,7 @@ const rafts = baked('lavaRafts', 'Fractured lava', .042, (x, z) => {
     grit=gTex(p*3.13+.64*glass.rg+.51*stain.gb,3.13);
     float hole=smoothstep(.57,.74,grit.g*.7+.3*gTex(p*6.3,6.3).r);
     float exposed=1.-smoothstep(.17,.61,bakedPixel.a);
-    vec3 basalt=mix(bakedPixel.rgb*bakedPixel.rgb,vec3(.243,.231,.222),.83*exposed);
+    vec3 basalt=mix(bakedPixel.rgb,vec3(.243,.231,.222),.83*exposed);
     s.colour=basalt*(.82+.37*stain.r+.29*glass.g);
     s.slope=bakedSlope*(1.-.88*exposed);
     s.ao=mix(.19,.94,exposed);
@@ -891,13 +892,13 @@ const ashBed = baked('ashStripes', 'Sorted black sand', .012, (x, z) => {
     s.slope=bakedSlope+(grit.gb-.5)*.56;
     float front=1.-smoothstep(.2,.72,bakedPixel.a);
     vec3 grains=gTex(mat2(.71,.7,-.7,.71)*sweep*3.16+.14*eddy.rb,3.16);
-    s.colour=bakedPixel.rgb*bakedPixel.rgb*(.31+.64*grains.g+.56*grit.b+.31*front+.45*eddy.g);
+    s.colour=bakedPixel.rgb*(.31+.64*grains.g+.56*grit.b+.31*front+.45*eddy.g);
     s.ao=.71+.23*front+.12*(eddy.g-.5);
     s.lit=.88+.12*front;
     // At grazing angles resolve the deposit from the non-repeating
     // world bake. Subpixel slopes should broaden rather than stripe it.
     float distant=smoothstep(3.,10.,gDist);
-    s.colour=mix(s.colour,bakedPixel.rgb*bakedPixel.rgb*(1.22+.32*front),distant);
+    s.colour=mix(s.colour,bakedPixel.rgb*(1.22+.32*front),distant);
     s.slope=mix(s.slope,bakedSlope,distant);
     #if LEVEL > 0
     // Resolve the coarse grains in the sun-facing lip before the
@@ -1241,7 +1242,7 @@ const thermalBed = baked('hotEarth', 'Hot earth', .033, (x, z) => {
   finish: fragmentFinish + `
     if(gState.x<0.) s.colour*=vec3(1.34,.97,.78);
     else {
-      float sulphur=smoothstep(.57,.84,bakedPixel.b);
+      float sulphur=smoothstep(.57,.84,sqrt(bakedPixel.b));
       vec3 scale=gTex(p*2.39+.34*stain.rg,2.39);
       float vein=smoothstep(.04,.19,abs(fract(gWp.y*39.+.87*scale.g+.89*grit.b+.29*sin(19.*p.x+14.*p.y))-.5));
       s.ao*=1.-sulphur*.54*(1.-vein)*smoothstep(.31,.67,scale.r);

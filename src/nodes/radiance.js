@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Updated light inputs, projection and raw height output.
 // Reactive terrain and flowing mud own their radiance. Three still owns
 // projection, shadow maps, fog, colour management and tone mapping.
 import { NodeMaterial } from 'three/webgpu'
@@ -37,14 +38,24 @@ function shadows(builder) {
 export function radianceMaterial(source, vertex, fragment, instanced, position, normal) {
   const { uniforms } = source
   const defines = { ...source.defines, ...(instanced ? { USE_INSTANCING: 1 } : {}) }
-  const vs = readRecipe(vertex.replace(includes, ''), defines)
+  const code = vertex.replace(includes, '')
+  const vs = readRecipe(code, defines)
   const varyings = connections(vs)
   const material = new NodeMaterial()
+  material.contextNode = T.context({ modelViewMatrix: T.highpModelViewMatrix })
   material.name = source.name
   material.fog = source.fog
+  // The fifth view writes signed coordinates to a linear float target.
+  const debugView = uniforms.debugView && T.reference('value', 'int', uniforms.debugView)
+  if (debugView) material.setupFog = function (builder, output) {
+    if (!builder.fogNode) return output
+    const fogged = NodeMaterial.prototype.setupFog.call(this, builder, output)
+    return T.select(debugView.equal(5), output, fogged)
+  }
   material.lights = true
   material.positionNode = T.Fn(builder => {
-    const program = stage(vs, uniforms, {
+    const receive = builder.renderer.shadowMap.enabled && builder.object.receiveShadow
+    const program = stage(receive ? readRecipe(code, { ...defines, USE_SHADOWMAP: 1 }) : vs, uniforms, {
       ...varyings, normal: T.normalGeometry,
       instanceMatrix: instanced ? instanceMatrix(builder.object) : null,
     }, { texture2D: (tex, uv) => tex.sample(uv).level(T.float(0)) })
@@ -59,6 +70,7 @@ export function radianceMaterial(source, vertex, fragment, instanced, position, 
     })
     const colour = T.vec4(0).toVar()
     stage(fs, uniforms, {
+      debugView,
       ...varyings, gl_FragColor: colour, vDirectionalShadowCoord: { element: () => coord },
     }, { getShadowMask: () => mask }).run()
     return colour

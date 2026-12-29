@@ -26,7 +26,9 @@ Dimensions are design values. Only gravel, cart track and lawn require loaded im
 
 ## Baked finishes
 
-Use the following names with the same registry. Most layers sample the requested world rectangle into a mipmapped colour and depth texture during construction. Aggregate has analytic joints and a separate gravel map. Asphalt uses the local layer coordinates for the saw cut and worn stripe. The shader estimates slopes from neighbouring depths at close range. Larger undulations affect the actual mesh and footing. See [weather and transitions](API.md#weather-and-transitions) for adding deposits.
+Use the following names with the same registry. Most layers sample the requested rectangle into a mipmapped colour and depth texture during construction. Aggregate has analytic joints and a separate gravel map. Asphalt uses the local layer coordinates for the saw cut and worn stripe. The shader estimates slopes from neighbouring depths at close range. Larger undulations affect the actual mesh and footing. See [weather and transitions](API.md#weather-and-transitions) for adding deposits.
+
+The roundel in `romanMosaic`, road markings, junctions, the broken gutter and the strip in `ruttedIce` have fixed positions in the layer. Adjacent patches can sample different parts of the same design with `centre`. To place the whole mosaic at (20, 20), keep `centre: [0, 0]` and use `ground.group.position.set(20, 0, 20)`.
 
 | Key | Description and scale |
 | --- | --- |

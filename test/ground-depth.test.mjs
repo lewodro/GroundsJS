@@ -1,8 +1,103 @@
+// Added checks for depth sampling, transforms, lighting, quality changes and static scatter uploads.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { PerspectiveCamera, ShaderLib } from 'three'
-import { createGroundDepth, createSurfaces, getSurface } from '../src/index.js'
+import { HalfFloatType, NearestFilter, PerspectiveCamera, ShaderLib } from 'three'
+import { createGroundDepth, createGrounds, createSurfaces, getSurface } from '../src/index.js'
 import { strips } from '../src/depth/cache.js'
+
+test('depth converts a local relief hit to view metres before projection', () => {
+  const g = createSurfaces({ layers: ['slabs'], size: [.5,.5] })
+  const d = createGroundDepth(g, { quality: 'low' })
+  try {
+    g.group.scale.setScalar(2)
+    const s = { ...ShaderLib.standard, uniforms: {} }
+    g.mesh.material.onBeforeCompile(s)
+    assert.ok(s.fragmentShader.includes('hit*length(modelViewMatrix[0].xyz)/max(.16,V.y)'))
+  } finally { d.dispose(); g.dispose() }
+})
+
+test('the first depth interval brackets positive relief using two sampled heights', () => {
+  const ground = createSurfaces({ size: [.5, .5], layers: ['sand'] })
+  const depth = createGroundDepth(ground, { quality: 'low' })
+  try {
+    const shader = { ...ShaderLib.standard, uniforms: {} }
+    ground.mesh.material.onBeforeCompile(shader)
+    const ray = shader.fragmentShader.split('if(relief>0.){')[1].split('above=delta;')[0]
+    // At 6 mm the first bracket must be [+2, -2] mm. Assuming an
+    // empty first sample instead puts the hit at 4.8 mm.
+    const first = Number(ray.match(/for\(int i=(\d+);/)[1])
+    assert.equal(.008 - first * .004 - .006, .002)
+    assert.match(ray, /float delta=y-heightAt\(p\+ray\*y,/)
+    assert.match(ray, /if\(i>0\) hit\+=\.004\*delta\/\(delta-above\)/,
+      'a hit at the very top has no previous sample to interpolate with')
+  } finally { depth.dispose(); ground.dispose() }
+})
+
+test('switching quality removes and restores the depth footprints of loose stones', () => {
+  const ground = createSurfaces({ size: [1, 1], layers: ['ploughed'], quality: 'low' })
+  const depth = createGroundDepth(ground, { quality: 'low' })
+  const camera = new PerspectiveCamera()
+  let contacts
+  const renderer = {
+    getRenderTarget() {}, getActiveCubeFace() {}, getActiveMipmapLevel() {}, setRenderTarget() {},
+    render(quad) { contacts = quad.material.uniforms.dContacts.value },
+  }
+  try {
+    for (const quality of ['low', 'medium', 'low', 'high']) {
+      ground.setQuality(quality)
+      assert.ok(depth.update(renderer, camera) > 0, 'refresh cached contacts on ' + quality)
+      assert.equal(contacts.image.data.some(Boolean), quality !== 'low')
+    }
+  } finally { depth.dispose(); ground.dispose() }
+})
+
+test('relief preserves float terrain heights without float linear filtering', () => {
+  const ground = createSurfaces({ size: [.5, .5], layers: ['slabs'] })
+  const depth = createGroundDepth(ground, { quality: 'low' })
+  try {
+    const s = { ...ShaderLib.standard, uniforms: {} }
+    ground.mesh.material.onBeforeCompile(s)
+    assert.equal(s.uniforms.dTerrain.value.minFilter, NearestFilter)
+    assert.equal(s.uniforms.dTerrain.value.magFilter, NearestFilter)
+    assert.equal(s.uniforms.dState.value.type, HalfFloatType)
+    for (const code of [s.vertexShader, s.fragmentShader]) {
+      assert.match(code, /texelFetch\(/)
+      assert.doesNotMatch(code, /textureLod\(dTerrain/)
+    }
+  } finally { depth.dispose(); ground.dispose() }
+})
+
+test('clod gradients follow the two ground axes in view space before and after depth', () => {
+  const ground = createSurfaces({ size: [1, 1], layers: ['ploughed'] })
+  const clod = ground.group.getObjectByName('grounds-clods').children[0]
+  function shader() {
+    const s = { ...ShaderLib.standard, uniforms: {} }
+    clod.material.onBeforeCompile(s)
+    return s
+  }
+  const plain = shader()
+  assert.match(plain.vertexShader, /gritX=normalize\(modelViewMatrix\[0\]\.xyz\)/)
+  assert.match(plain.vertexShader, /gritZ=normalize\(modelViewMatrix\[2\]\.xyz\)/)
+  assert.match(plain.fragmentShader, /gritX\*bump.x\+gritZ\*bump.y/)
+  const depth = createGroundDepth(ground, { quality: 'low' })
+  assert.match(shader().fragmentShader, /dFdx\(crustHeight\)/)
+  depth.dispose()
+  assert.equal(shader().fragmentShader, plain.fragmentShader)
+  ground.dispose()
+})
+
+test('relief is tangent even without growth and depth restores a steep unit normal', () => {
+  const ground = createSurfaces({ size: [.5, .5], layers: ['slabs'], grounds: createGrounds({ height: x => 2*x }) })
+  const depth = createGroundDepth(ground, { quality: 'low' })
+  try {
+    const s = { ...ShaderLib.standard, uniforms: {} }
+    ground.mesh.material.onBeforeCompile(s)
+    assert.match(s.fragmentShader, /#endif\s+reliefNormal-=wn\*dot\(wn,reliefNormal\);/)
+    const [, x, z] = s.uniforms.dTerrain.value.image.data
+    assert.ok(Math.abs(Math.sqrt(1 - x*x - z*z) - 1 / Math.sqrt(5)) < 1e-5)
+    assert.match(s.vertexShader, /objectNormal=.*sqrt\(max\(0\.,1\.-dot\(field.yz,field.yz\)/)
+  } finally { depth.dispose(); ground.dispose() }
+})
 
 test('terrain horizon cancels a tilted plane and occludes a trench', async () => {
   const {terrainSky}=await import('../src/depth/horizon.js')
@@ -14,6 +109,81 @@ test('terrain horizon cancels a tilted plane and occludes a trench', async () =>
   terrainSky(data,17,9,1,2)
   assert.ok(data[76*4+3]<.5)
   assert.equal(data[75*4+3],1)
+})
+
+test('layer placement changes uniforms but leaves both ground programs reusable', () => {
+  function programs(layer) {
+    const ground = createSurfaces({ size: [.5, .5], layers: [layer] })
+    const mat = ground.mesh.material
+    const shader = { ...ShaderLib.standard, uniforms: {} }
+    mat.onBeforeCompile(shader)
+    const key = mat.customProgramCacheKey()
+    const depth = createGroundDepth(ground, { quality: 'low' })
+    let cache
+    depth.prepare({ getRenderTarget() {}, setRenderTarget() {}, getActiveCubeFace() {}, getActiveMipmapLevel() {},
+      compile(quad) { cache = quad.material.fragmentShader } })
+    depth.dispose()
+    ground.dispose()
+    return { key, source: shader.fragmentShader, cache, uniforms: shader.uniforms }
+  }
+  for (const surface of ['slabs', 'clinker']) {
+    const a = programs(surface), b = programs({ surface, angle: .37, scale: 3, tint: [.2,.3,.4] })
+    assert.ok(a.source === b.source && a.key === b.key, surface)
+    assert.ok(a.cache === b.cache, surface + ' depth')
+    assert.ok(Object.keys(a.uniforms).some(k => a.uniforms[k].value?.isVector3 &&
+      !a.uniforms[k].value.equals(b.uniforms[k].value)))
+  }
+})
+
+test('a rotated bake reads in ground space and shades in its own frame in both passes', () => {
+  const ground = createSurfaces({ size: [.6, .6], layers: [{ surface: 'clinker', scale: 3, angle: Math.PI / 2 }] })
+  const s = { ...ShaderLib.standard, uniforms: {} }
+  ground.mesh.material.onBeforeCompile(s)
+  let page
+  const depth = createGroundDepth(ground, { quality: 'low' })
+  try {
+    depth.prepare({ getRenderTarget() {}, setRenderTarget() {}, getActiveCubeFace() {}, getActiveMipmapLevel() {},
+      compile(quad) { page = quad.material.fragmentShader } })
+    for (const code of [s.fragmentShader, page]) {
+      const start = code.indexOf('readBake(gBake0')
+      const layer = code.slice(start, code.indexOf('t.colour', start)).replace(/\s/g, '')
+      assert.match(layer, /readBake\(gBake0,p,[\d.]+\*frame.z\)/)
+      assert.match(layer, /bakedSlope=R\*bakedSlope/)
+      assert.match(layer, /gDx=R\*wx\/frame.z/)
+      assert.match(layer, /gSunL=vec3\(R\*gSun.xz/)
+      assert.match(layer, /clinkerSurface.*t.slope=t.slope\*R/)
+      assert.match(layer, /t.depth\*=frame.z/)
+    }
+    assert.match(s.fragmentShader, /gV = vec3\(R\*V.xz/)
+  } finally { depth.dispose(); ground.dispose() }
+})
+
+test('different custom surface functions cannot reuse a WebGL program', () => {
+  const source = getSurface('slabs')
+  const a = createSurfaces({ layers: [{ surface: source }], size: [.5, .5] })
+  const b = createSurfaces({ layers: [{ surface: { ...source, glsl: 'void slabsSurface(vec2 p,inout Surface s){ s.rough=.9; }' } }], size: [.5, .5] })
+  try { assert.ok(a.mesh.material.customProgramCacheKey() !== b.mesh.material.customProgramCacheKey()) }
+  finally { a.dispose(); b.dispose() }
+})
+
+test('a far group and camera move together without shifting cached texels', () => {
+  const ground = createSurfaces({ size: [2,2], layers: ['cobbles'] })
+  const depth = createGroundDepth(ground, { quality: 'low' })
+  const camera = new PerspectiveCamera()
+  const renderer = { getRenderTarget() {}, setRenderTarget() {}, getActiveCubeFace() {}, getActiveMipmapLevel() {}, render() {} }
+  try {
+    camera.position.set(0,.35,.25)
+    const expected = depth.update(renderer, camera)
+    assert.ok(expected > 0)
+    ground.group.position.set(10000, 30, -10000)
+    camera.position.add(ground.group.position)
+    depth.invalidate()
+    assert.equal(depth.update(renderer, camera), expected)
+    const s = { ...ShaderLib.standard, uniforms: {} }
+    ground.mesh.material.onBeforeCompile(s)
+    assert.ok(s.uniforms.dEye.value.distanceTo({x:0,y:.35,z:.25}) < 1e-10)
+    assert.ok(!s.fragmentShader.includes('viewMatrix*vec4(gWp+V'))
+  } finally { depth.dispose(); ground.dispose() }
 })
 
 test('plain and walked sand cannot share a depth program', async () => {
@@ -83,6 +253,7 @@ test('depth preserves footing, restores the old shader and skips stationary work
   assert.ok(shader.fragmentShader.includes("if (mask[0] < 1.) { Surface t = blank;"))
   assert.ok(shader.fragmentShader.includes("float a = driftCover(p,m,s.depth,t)"))
   assert.match(shader.fragmentShader,/readDepth\(p,V/)
+  assert.doesNotMatch(shader.fragmentShader, /outgoingLight=mix\(outgoingLight,vec3/)
   assert.match(shader.vertexShader,/heightAt\(point/)
   assert.equal(depth.update(renderer,camera),3*512**2)
   assert.equal(renderer.autoClear,true)
@@ -264,6 +435,37 @@ test('static scatter attenuates only sky and clips at the sheet edge', async () 
   assert.ok(data[3]<data[7] && data[7]<1)
   assert.equal(data[23],1)
   assert.ok(data.every((v,i)=>i%4===3 ? v>0 && v<=1 : v===1))
+})
+
+test('quality-added static clods upload their changed terrain sky map', () => {
+  const ground=createSurfaces({size:[1,1],layers:['ploughed'],quality:'low'})
+  const depth=createGroundDepth(ground,{quality:'low'})
+  let marked=0
+  // Mark the new batch synchronously when its group reaches the ground. This
+  // runs before details.onQuality collects it, exercising the real collect path.
+  ground.group.addEventListener('childadded',({child})=>{
+    if(child.name!=='grounds-clods') return
+    child.traverse(object=>{
+      if(object.isInstancedMesh){object.userData.staticBed=true;marked++}
+    })
+  })
+  const shader={...ShaderLib.standard,uniforms:{}}
+  try {
+    ground.mesh.material.onBeforeCompile(shader)
+    const map=shader.uniforms.dTerrain.value
+    const before=Float32Array.from(map.image.data)
+    const version=map.version
+    ground.setQuality('high')
+    assert.ok(marked>0,'the quality-added clods must reach the static scatter branch')
+    assert.ok(map.image.data.some((value,index)=>index%4===3 && value<before[index]),
+      'collect must attenuate at least one terrain sky sample')
+    assert.ok(map.version>version,'a changed terrain buffer needs another texture upload')
+    const scattered=Float32Array.from(map.image.data), uploaded=map.version
+    ground.setQuality('low')
+    ground.setQuality('high')
+    assert.equal(map.version,uploaded,'reusing the clod batches must not dirty terrain again')
+    assert.deepEqual(map.image.data,scattered,'down-up quality changes must not double-count static scatter')
+  } finally { depth.dispose(); ground.dispose() }
 })
 
 test('shadow texels stay fixed through a subpixel step under oblique light', async () => {

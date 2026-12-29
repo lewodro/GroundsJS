@@ -17,6 +17,7 @@ import { hash4 } from './hash.js'
 import { LAWN_HEIGHT } from './mesh.js'
 import { TONE_GLSL } from './surfaces/lawn.js'
 
+export const prepareBlade = Symbol('prepare blade batch')
 const FIELD = 1.5
 /** From here on a blade is one triangle of the same area instead of three. */
 const PLAIN = 4
@@ -48,7 +49,7 @@ export function createBlades({ at, normal, turf, centre, size, uniforms, range, 
       )
       .replace(
         '#include <beginnormal_vertex>',
-        `float axis=form.x*6.283+position.z*(1.4+form.y); float d = distance(root.xyz, cameraPosition), calm = smoothstep(1.7, 6.4, d); vec3 up = ${lean ? 'vec3(0.,1.,0.)' : 'vec3(form.z, sqrt(max(0., 1. - dot(form.zw, form.zw))), form.w)'}, objectNormal = normalize(up + vec3(sin(axis), 0., cos(axis))*.84*(1. - .8*calm));`,
+        `float axis=form.x*6.283+position.z*(1.4+form.y); float d = length((modelViewMatrix*vec4(root.xyz,1.)).xyz)/length(modelViewMatrix[0].xyz), calm = smoothstep(1.7, 6.4, d); vec3 up = ${lean ? 'vec3(0.,1.,0.)' : 'vec3(form.z, sqrt(max(0., 1. - dot(form.zw, form.zw))), form.w)'}, objectNormal = normalize(up + vec3(sin(axis), 0., cos(axis))*.84*(1. - .8*calm));`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -136,6 +137,7 @@ export function createBlades({ at, normal, turf, centre, size, uniforms, range, 
       mesh = new Mesh(g, material)
       mesh.receiveShadow = true
       mesh.userData.count = count
+      group[prepareBlade]?.(mesh)
       group.add(mesh)
     }
     fields.set(key, mesh)
@@ -143,11 +145,13 @@ export function createBlades({ at, normal, turf, centre, size, uniforms, range, 
   }
   return {
     group,
+    material,
     get fields() {
       return fields.size
     },
     update(camera) {
       camera.getWorldPosition(v)
+      group.worldToLocal(v)
       const R = uRange.value
       for (let k = 0; k < group.children.length; k++) group.children[k].visible = false
       for (
@@ -186,6 +190,7 @@ export function createBlades({ at, normal, turf, centre, size, uniforms, range, 
           }
     },
     dispose() {
+      delete group[prepareBlade]
       for (const m of fields.values()) m?.geometry.dispose()
       fields.clear()
       material.dispose()

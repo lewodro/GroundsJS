@@ -1,6 +1,7 @@
+// Added checks for local pool bounds and lit sediment.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Raycaster, Vector3 } from 'three'
+import { Raycaster, ShaderLib, Vector3 } from 'three'
 import { createStoneField, createSurfaces } from '../src/index.js'
 
 test('laid stone footing meets the rendered crown at arbitrary cuts', () => {
@@ -146,6 +147,41 @@ test('flagged footways step down at the crossing on both sides', () => {
     assert.ok(rise(-7)<.05)
   }
   field.dispose()
+})
+
+test('rotated pools use their own basin index, radii and waterline', () => {
+  const field = createStoneField({ pattern: 'fan', size: [6, 6], wetness: .8 })
+  try {
+    field.group.position.set(50, 2, 5)
+    field.group.rotation.y = Math.PI / 2
+    field.group.updateMatrixWorld()
+    const pools = field.group.children.filter(m => m.geometry.type === 'CircleGeometry')
+    assert.ok(pools.length > 1)
+    for (const [i, pool] of pools.entries()) {
+      const shader = { ...ShaderLib.standard, uniforms: {} }
+      pool.material.onBeforeCompile(shader)
+      assert.doesNotMatch(shader.vertexShader, /modelMatrix\[\d\]/)
+      assert.ok(pool.geometry.attributes.poolIndex.array.every(v => v === i))
+      assert.ok(Math.abs(shader.uniforms.waterline.value[i] - pool.position.y) < 1e-6)
+      assert.ok(shader.fragmentShader.includes('poolFrame'))
+    }
+    const shader = { ...ShaderLib.standard, uniforms: {} }
+    field.group.children[1].material.onBeforeCompile(shader)
+    assert.ok(shader.vertexShader.includes('vPave = pavePoint.xyz;'))
+  } finally { field.dispose() }
+})
+
+test('stone pools light their sediment and bank through the standard dielectric material', () => {
+  const field = createStoneField({ pattern: 'fan', size: [5, 5], wetness: .8 })
+  try {
+    const pool = field.group.children.find(m => m.geometry.type === 'CircleGeometry')
+    const shader = { ...ShaderLib.standard, uniforms: {} }
+    pool.material.onBeforeCompile(shader)
+    assert.equal(pool.material.metalness, 0)
+    assert.match(shader.fragmentShader, /\.02\+\.98\*pow\(angle,5\.\)/)
+    assert.doesNotMatch(shader.fragmentShader, /outgoingLight=mix\(|mix\(outgoingLight,vec3/)
+    assert.match(shader.fragmentShader, /diffuseColor.rgb=mix\(sediment/)
+  } finally { field.dispose() }
 })
 
 test('rain switching preserves the local reflection map and releases it on disposal', () => {

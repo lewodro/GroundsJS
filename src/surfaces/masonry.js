@@ -327,7 +327,7 @@ function terrazzo(large) {
       float gritStone=smoothstep(.56,.68,fines.r+.21*(grit.g-.5));
       vec3 cement=mix(vec3(.387,.35,.305),vec3(.113,.097,.082),gritStone);
       cement*=.41+1.23*fines.r;
-      vec3 marble=bakedPixel.rgb*bakedPixel.rgb*(.64+.53*grit.b);
+      vec3 marble=bakedPixel.rgb*(.64+.53*grit.b);
       float vein=abs(gTex(p*.64+.024*grit.rg,.64).g-.45);
       marble*=.83+.24*smoothstep(.0,.046,vein);
       marble=mix(marble,vec3(.44,.399,.362),.19);
@@ -404,6 +404,7 @@ function fractured(road) {
         return .012*((tilt-.5)*a+(roll-.5)*b-drop)
           -.013*lip*wear*noise(13*x,13*z,117)
       },
+      dataMap: road,
       material: road ? 'asphalt' : 'stone',
       pitch: 0.003,
       finish: road

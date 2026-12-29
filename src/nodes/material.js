@@ -2,12 +2,29 @@
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
 // Modified for sprig displacement, litter hooks, instancing defines and GL loops.
-import { InstancedInterleavedBuffer, MeshStandardNodeMaterial, WebGPUCoordinateSystem } from 'three/webgpu'
+import { BufferAttribute, InstancedInterleavedBuffer, MeshStandardNodeMaterial, WebGPUCoordinateSystem } from 'three/webgpu'
 import * as T from 'three/tsl'
-import { HASH_GLSL } from '../hash.js'
-import { grain } from '../litter/grain.js'
+import { ownMaterial, ownerOf } from '../ownership.js'
+import { preferSun } from '../lighting.js'
 import { readRecipe } from './recipe.js'
 import { stage } from './graph.js'
+
+// Both recipes declare a float. Three's GL fallback infers an integer shader
+// input for a raw byte but binds it with vertexAttribPointer, which fails at
+// draw time. WebGPU also lacks scalar unorm8. getX preserves normalization
+// for wear and the exact 0/1/2 codes for grit. Shared shapes expand once.
+function floatChannel(geometry, name) {
+  const channel = geometry.getAttribute(name)
+  if (channel?.itemSize !== 1 || !(channel.array instanceof Uint8Array)) return
+  const values = new Float32Array(channel.count)
+  for (let i = 0; i < values.length; i++) values[i] = channel.getX(i)
+  geometry.setAttribute(name, new BufferAttribute(values, 1))
+}
+
+export function prepareGeometry(geometry) {
+  floatChannel(geometry, 'fragmentKind')
+  floatChannel(geometry, 'wearMask')
+}
 
 // Ask the existing factories to assemble their *own* statements, without
 // expanding Three's shader library. These anchors never go to a renderer.
@@ -26,27 +43,23 @@ const fragment = [
 ].join('\n')
 const anchors = /#include <(?:common|beginnormal_vertex|begin_vertex|project_vertex|color_fragment|alphamap_fragment|roughnessmap_fragment|metalnessmap_fragment|normal_fragment_begin|normal_fragment_maps|lights_fragment_end|aomap_fragment|opaque_fragment)>/g
 const frames = new WeakMap()
-const sources = new WeakMap()
-const converted = new WeakMap()
 
 function collect(source) {
   const shader = { uniforms: {}, vertexShader: vertex, fragmentShader: fragment }
-  // createLitter installs grain directly. WebGLRenderer passes the renderer
-  // as the second argument, so the existing hook takes its laid branch.
-  if (source.onBeforeCompile === grain) grain(shader, true)
-  else source.onBeforeCompile(shader)
+  source.onBeforeCompile(shader)
   // positionWorld already includes displacement, batching and instancing.
   // Never apply the instance matrix a second time to that position.
   let v = shader.vertexShader
     .replace(/\{\s*vec4 q = vec4\(transformed, 1\.\);[^{}]*gWp = \(modelMatrix\*q\).xyz; \}/, '')
-    .replace('gWp = (modelMatrix*vec4(position, 1.)).xyz;', '')
-    .replace('vec4 pavePoint = vec4(transformed, 1.);', '')
-    .replace('pavePoint = instanceMatrix * pavePoint;', '')
-    .replace('vPave = (modelMatrix * pavePoint).xyz;', '')
     // Floating debris has already applied its instance transform when
     // fitting to the surface. Three supplies the view and projection.
     .replace(/mvPosition=modelViewMatrix\*mvPosition;\s*gl_Position=projectionMatrix\*mvPosition;/, '')
     .replace(anchors, '')
+  if (v.includes('vPave = (modelMatrix * pavePoint).xyz;')) {
+    v = v.replace('vec4 pavePoint = vec4(transformed, 1.);', '')
+      .replace('pavePoint = instanceMatrix * pavePoint;', '')
+      .replace('vPave = (modelMatrix * pavePoint).xyz;', '')
+  }
   // Declare the fitted position on the outer stack. Writing positionLocal
   // only inside the guards lets Three initialize it again from the raw
   // template before projection. Culled instances keep a zero-area triangle.
@@ -55,10 +68,8 @@ function collect(source) {
       .replace('vec3 transformed = vec3(', 'transformed = vec3(')
       .replace('void main() {', 'void main() { vec3 transformed = vec3(0.);')
   }
-  let f = shader.fragmentShader.replace(anchors, '')
+  const f = shader.fragmentShader.replace(anchors, '')
     .replace('.5+.5*clip.z/clip.w', 'groundDepth(clip)')
-  // Both the optional furrow hook and the surface vocabulary use hash4.
-  if (f.indexOf(HASH_GLSL) !== f.lastIndexOf(HASH_GLSL)) f = f.replace(HASH_GLSL, '')
   return { uniforms: shader.uniforms, v, f }
 }
 
@@ -73,7 +84,8 @@ function parse({ uniforms, v, f }, instanced, sun) {
   const lights = marker('groundLights'), output = marker('groundOutput')
   if (lights < 0 || output < lights) throw new Error('GroundsJS nodes: missing material stage')
   return {
-    uniforms, vs, fs, surface: body.slice(0, lights),
+    uniforms, vs, fs, localGround: v.includes('gWp = transformed;') || v.includes('vPave = pavePoint.xyz;'),
+    surface: body.slice(0, lights),
     lights: body.slice(lights + 1, output), output: body.slice(output + 1),
     matrix: /\binstanceMatrix\b/.test(v) && instanced, depth: f.includes('gl_FragDepth'),
   }
@@ -90,11 +102,11 @@ export function instanceMatrix(object) {
   return T.mat4(...columns)
 }
 
-export function connections(vs) {
+export function connections(vs, localGround = false) {
   const varyings = Object.create(null)
   for (const { storage, type, name } of vs.globals) {
     if (storage !== 'varying') continue
-    varyings[name] = name === 'gWp' || name === 'vPave' ? T.positionWorld : T.varyingProperty(type, 'ground_' + name)
+    varyings[name] = !localGround && (name === 'gWp' || name === 'vPave') ? T.positionWorld : T.varyingProperty(type, 'ground_' + name)
   }
   return varyings
 }
@@ -118,19 +130,21 @@ export function casterPosition(source) {
   })()
 }
 
+function copyInputs(material) {
+  const { normal, roughness, metalness, caster } = ownerOf(material)
+  const copy = new MeshStandardNodeMaterial().copy(material)
+  copy.normalNode = normal
+  copy.roughnessNode = roughness
+  copy.metalnessNode = metalness
+  copy.castShadowPositionNode = caster
+  return copy
+}
+
 class GroundMaterial extends MeshStandardNodeMaterial {
   clone() {
     // Keep the factory uniforms (and the caller's original node inputs),
     // but give the copy its own stack, properties and disposal listener.
-    const { source, normal, roughness, metalness } = sources.get(this)
-    const raw = source.clone()
-    raw.onBeforeCompile = source.onBeforeCompile
-    raw.customProgramCacheKey = source.customProgramCacheKey
-    const copy = new MeshStandardNodeMaterial().copy(this)
-    copy.normalNode = normal
-    copy.roughnessNode = roughness
-    copy.metalnessNode = metalness
-    return nodeMaterial(raw, copy)
+    return nodeMaterial(ownerOf(this).clone(), copyInputs(this))
   }
 
   customProgramCacheKey() {
@@ -139,14 +153,18 @@ class GroundMaterial extends MeshStandardNodeMaterial {
   }
 
   setup(builder) {
-    const { statements, recipes } = sources.get(this)
+    const { statements, recipes } = ownerOf(this)
     const instanced = !!builder.object.isInstancedMesh
-    const sun = statements.f.includes('directionalLights[') &&
-      builder.lightsNode?.getLights().some(light => light.isDirectionalLight)
+    let sun
+    if (statements.f.includes('directionalLights[') && builder.lightsNode) {
+      for (const light of builder.lightsNode.getLights()) if (preferSun(light, sun)) sun = light
+    }
     const key = Number(instanced) + (sun ? 2 : 0)
     if (!recipes.has(key)) recipes.set(key, parse(statements, instanced, sun))
     const recipe = recipes.get(key)
-    frames.set(builder, { ...recipe, sun, varyings: connections(recipe.vs) })
+    // Keep the ground and its details in the same camera-relative frame.
+    builder.context.modelViewMatrix ??= T.highpModelViewMatrix
+    frames.set(builder, { ...recipe, sun, varyings: connections(recipe.vs, recipe.localGround) })
     super.setup(builder)
   }
 
@@ -157,9 +175,6 @@ class GroundMaterial extends MeshStandardNodeMaterial {
       uv: builder.geometry.hasAttribute('uv') ? T.attribute('uv', 'vec2') : T.vec2(0),
       instanceMatrix: matrix ? instanceMatrix(builder.object) : null,
       stoneState: builder.geometry.hasAttribute('stoneState') ? T.attribute('stoneState', 'vec2') : T.vec2(0),
-      // Only pressed weather deposits supply leafState. The default GL
-      // value for an unbound vec3 input on the shared litter hook is zero.
-      leafState: builder.geometry.hasAttribute('leafState') ? T.attribute('leafState', 'vec3') : T.vec3(0),
     }, { texture2D: (tex, uv) => tex.sample(uv).level(T.float(0)) })
     program.run()
     if (Object.hasOwn(program.scope, 'objectNormal')) T.normalLocal.assign(program.scope.objectNormal)
@@ -173,7 +188,7 @@ class GroundMaterial extends MeshStandardNodeMaterial {
     super.setupDiffuseColor(builder)
     const frame = frames.get(builder)
     const { fs, uniforms, varyings, surface } = frame
-    const host = sources.get(this)
+    const host = ownerOf(this)
     this.normalNode.assign(T.subBuild(host.normal ?? T.materialNormal, 'NORMAL', 'vec3'))
     this.roughnessNode.assign(host.roughness ?? T.materialRoughness)
     this.metalnessNode.assign(host.metalness ?? T.materialMetalness)
@@ -210,8 +225,8 @@ class GroundMaterial extends MeshStandardNodeMaterial {
     model.start = context => {
       start(context)
       if (sun) {
-        // Ivy transmission uses the first directional light before shadowing.
-        const node = context.lightsNode.getLightNodes(context).find(n => n.light?.isDirectionalLight)
+        // Node lights can be sorted by id. Match the chosen light by identity.
+        const node = context.lightsNode.getLightNodes(context).find(n => n.light === sun)
         fragment.scope.directionalLights = { element: () => ({
           direction: T.lightTargetDirection(node.light), color: node.baseColorNode ?? node.colorNode,
         }) }
@@ -238,53 +253,49 @@ class GroundMaterial extends MeshStandardNodeMaterial {
 }
 
 export function sourceOf(material) {
-  return sources.get(material)?.source ?? material
-}
-
-export function sharesLayers(material, uniforms) {
-  return !!uniforms.gWearAll && sources.get(material)?.statements.uniforms.gWearAll === uniforms.gWearAll
+  return ownerOf(material)?.source ?? material
 }
 
 export function refresh(material) {
-  const entry = sources.get(material)
-  if (!entry) return
+  const entry = ownerOf(material)
+  if (!entry?.node) return
   entry.statements = collect(entry.source)
   entry.recipes.clear()
   material.needsUpdate = true
 }
 
-export function nodeMaterial(source, host) {
+export function validateHost(host) {
+  if (!host?.isMeshStandardMaterial || host.isMeshPhysicalMaterial)
+    throw new TypeError('GroundsJS nodes: material must be a standard material')
+  if (host.isNodeMaterial && (!host.isMeshStandardNodeMaterial || host.fragmentNode || host.vertexNode))
+    throw new TypeError('GroundsJS nodes: expected a MeshStandardNodeMaterial without a custom vertex or fragment stage')
+}
+
+const methods = Object.getOwnPropertyNames(GroundMaterial.prototype).filter(key => key !== 'constructor')
+const inputs = [...methods, 'normalNode', 'roughnessNode', 'metalnessNode', 'castShadowPositionNode']
+
+export function nodeMaterial(source, host, borrowed = false) {
   if (source.isNodeMaterial) return source
-  if (converted.has(source)) return converted.get(source)
-  if (!source.isMeshStandardMaterial || source.isMeshPhysicalMaterial)
-    throw new TypeError('GroundsJS nodes: expected a standard material, got ' + source.type)
-  const material = host ?? new GroundMaterial().copy(source)
+  const existing = ownerOf(source)?.node
+  if (existing) return existing
+  validateHost(source)
+  if (host) validateHost(host)
+  if (borrowed && ownerOf(host)) return nodeMaterial(source, copyInputs(host))
   const statements = collect(source)
+  const material = host ?? new GroundMaterial().copy(source)
+  const owner = ownMaterial(source)
+  owner.bind(material, borrowed, inputs)
+  Object.assign(owner, {
+    node: material, statements, recipes: new Map(), refresh: () => refresh(material),
+    normal: material.normalNode, roughness: material.roughnessNode, metalness: material.metalnessNode,
+    caster: material.castShadowPositionNode,
+  })
   if (host) {
-    if (!host.isMeshStandardNodeMaterial || host.isMeshPhysicalNodeMaterial || host.fragmentNode || host.vertexNode || sources.has(host))
-      throw new TypeError('GroundsJS nodes: expected an unpatched MeshStandardNodeMaterial without a custom vertex or fragment stage')
-    for (const name of Object.getOwnPropertyNames(GroundMaterial.prototype)) {
-      if (name !== 'constructor') Object.defineProperty(host, name, Object.getOwnPropertyDescriptor(GroundMaterial.prototype, name))
-    }
+    for (const name of methods) Object.defineProperty(host, name, Object.getOwnPropertyDescriptor(GroundMaterial.prototype, name))
     host.needsUpdate = true
   }
-  sources.set(material, {
-    source, statements, recipes: new Map(),
-    normal: material.normalNode, roughness: material.roughnessNode, metalness: material.metalnessNode,
-  })
   material.normalNode = T.property('vec3', 'groundNormal')
   material.roughnessNode = T.property('float', 'groundRoughness')
   material.metalnessNode = T.property('float', 'groundMetalness')
-  converted.set(source, material)
-  // Either a mesh or a factory closure can own the original dispose call.
-  let releasing = false
-  function release({ target }) {
-    if (releasing) return
-    releasing = true
-    try { (target === source ? material : source).dispose() }
-    finally { releasing = false }
-  }
-  source.addEventListener('dispose', release)
-  material.addEventListener('dispose', release)
   return material
 }

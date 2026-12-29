@@ -1,13 +1,107 @@
+// Added regression tests for loopback hosts, public routes, CORP, and HEAD metadata.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs, { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
+import { syncBuiltinESMExports } from 'node:module'
+import { once } from 'node:events'
+import { request } from 'node:http'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { createDeformation } from '../src/reactive/index.js'
 import { makeFigure } from '../examples/reactive/figure.js'
 import { makeVehicle } from '../examples/reactive/vehicle.js'
 import { siteHeight } from '../examples/reactive/landscape.js'
 import { makeSimulation } from '../examples/reactive/simulation.js'
-import { localFile } from '../tools/serve.mjs'
+import { demoServer, localFile } from '../tools/serve.mjs'
+
+test('the demo server accepts only local hosts and public files inside the checkout', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'grounds-outside-'))
+  const root = dirname(dirname(fileURLToPath(import.meta.url)))
+  const here = await mkdtemp(join(root, 'textures', 'public-'))
+  t.after(async () => {
+    await rm(here, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true })
+  })
+  await writeFile(join(here, '.hidden'), 'private')
+  await writeFile(join(dir, 'index.html'), 'outside')
+  await symlink(dir, join(here, 'link'), 'junction')
+  await symlink(join(root, 'tools'), join(here, 'tools'), 'junction')
+  const path = '/textures/' + here.split(sep).pop()
+  const server = demoServer().listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const { address: host, port } = server.address()
+  function get(path, method = 'GET', authority = host + ':' + port) {
+    return new Promise((resolve, reject) => {
+      request({ host, port, path, method, headers: { Host: authority } }, res => {
+        let body = ''
+        res.on('data', data => { body += data })
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }))
+      }).on('error', reject).end()
+    })
+  }
+  const denied = [path + '/.hidden', path + '/%2ehidden', path + '%5c.hidden', path + '/link/',
+    path + '/link/index.html', path + '/tools/serve.mjs']
+  const results = await Promise.all(denied.map(url => get(url)))
+  const page = '/examples/compare-nodes/'
+  const required = [
+    '/examples/launch.html', '/examples/compare-nodes/', '/src/index.js',
+    '/textures/gravel.webp', '/node_modules/three/build/three.module.js',
+    '/node_modules/three/build/three.core.js', '/node_modules/three/build/three.webgpu.js',
+    '/node_modules/three/build/three.tsl.js',
+    '/node_modules/three/examples/jsm/controls/OrbitControls.js',
+    '/node_modules/three/examples/jsm/loaders/GLTFLoader.js',
+    '/node_modules/three/examples/jsm/utils/SkeletonUtils.js',
+    '/node_modules/three/examples/jsm/utils/BufferGeometryUtils.js',
+    '/node_modules/three/examples/jsm/geometries/RoundedBoxGeometry.js',
+    '/tools/story.mjs', '/tools/score.mjs', '/docs/NODES.md',
+  ]
+  const privateFiles = [
+    '/package.json', '/README.md', '/node_modules/playwright/package.json',
+    '/node_modules/three/package.json', '/node_modules/three/build/three.webgpu.nodes.js',
+    '/node_modules/three/build/three.cjs', '/tools/serve.mjs',
+    '/output/nodes/report.json', '/docs/API.md', '/node_modules/three/examples/jsm/loaders/OBJLoader.js',
+  ]
+  for (const url of required) assert.equal((await get(url, 'HEAD')).status, 200, url)
+  for (const url of privateFiles) assert.equal((await get(url)).status, 404, url)
+  const foreign = await get(page, 'GET', 'foreign.invalid:' + port)
+  const post = await get(page, 'POST')
+  const ok = await get(page, 'GET', 'localhost:' + port)
+  const head = await get(page, 'HEAD')
+  assert.deepEqual({
+    exposed: denied.filter((url, i) => ![403, 404].includes(results[i].status)),
+    foreign: foreign.status, post: post.status, get: ok.status, head: head.status,
+    body: head.body, options: ok.headers['x-content-type-options'],
+    corp: ok.headers['cross-origin-resource-policy'],
+  }, { exposed: [], foreign: 403, post: 405, get: 200, head: 200, body: '', options: 'nosniff',
+    corp: 'same-origin' })
+  assert.match(ok.body, /<html/)
+})
+
+test('HEAD returns file metadata without reading the file', async t => {
+  const originalReadFile = fs.readFile
+  let reads = 0
+  fs.readFile = async (...args) => { reads++; return originalReadFile(...args) }
+  syncBuiltinESMExports()
+  t.after(() => {
+    fs.readFile = originalReadFile
+    syncBuiltinESMExports()
+  })
+  const server = demoServer().listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const { address: host, port } = server.address()
+  const response = await new Promise((resolve, reject) => {
+    request({ host, port, path: '/examples/launch.html', method: 'HEAD', headers: { Host: host + ':' + port } }, res => {
+      res.resume()
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers }))
+    }).on('error', reject).end()
+  })
+  assert.equal(response.status, 200)
+  assert.equal(Number(response.headers['content-length']) > 0, true)
+  assert.equal(reads, 0)
+})
 
 async function subject(material, mode = 'stand') {
   const ground = createDeformation({ material, height: siteHeight(material), resolution: 160, size: 5 })
@@ -91,6 +185,8 @@ test('the development server serves the labs and launch within the checkout', ()
   assert.equal(localFile('/examples/reactive/?still'), join(root, 'examples', 'reactive', 'index.html'))
   assert.equal(localFile('/examples/launch.html?t=2'), join(root, 'examples', 'launch.html'))
   assert.equal(localFile('/tools/story.mjs'), join(root, 'tools', 'story.mjs'))
+  assert.equal(localFile('/tools/serve.mjs'), null)
+  assert.equal(localFile('/package.json'), null)
   for (const path of ['/assets/example.glb', '/..%2foutside/js/contact.js', '/..%2fother.txt']) {
     const file = localFile(path)
     assert(file === null || !relative(root, file).startsWith('..' + sep))

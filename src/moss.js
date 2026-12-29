@@ -376,8 +376,8 @@ void traceChips(sampler2D stones,vec2 uv,float face,inout vec4 chip){
   chip=mix(chip,sampleChip,nearChip);
   for(int k=1;k<=3;k++){
     float run=float(k)*.002;
-    float height=textureGrad(stones,hit+2.5*run*gSun.xz,du,dv).a;
-    chipShade=max(chipShade,smoothstep(.04,.31,height-chip.a-run*gSun.y/.003));
+    float height=textureGrad(stones,hit+2.5*run*gSunL.xz,du,dv).a;
+    chipShade=max(chipShade,smoothstep(.04,.31,height-chip.a-run*gSunL.y/.003));
   }
   chipShade*=nearChip*face;
 }

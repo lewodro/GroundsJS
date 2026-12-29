@@ -17,13 +17,13 @@ The original factories own the geometry, material settings, masks, uniform objec
 | Fragment `common`, `color_fragment`, `alphamap_fragment` | Assembled functions, dressing, furrows, grain, water, bark, moss and contact colour | Diffuse colour and opacity after the standard maps and instance colours |
 | `roughnessmap_fragment`, `metalnessmap_fragment`, `normal_fragment_begin`, `normal_fragment_maps` | Surface stack, weather, tracks, grain, pressed leaves, polished stone, ironwork, water, rail heads and sprigs | Standard roughness, metalness and view-space normal inputs. The depth ray uses the active clip-space range for fragment depth |
 | `lights_fragment_end`, `aomap_fragment` | Ivy transmission, direct and indirect visibility, litter contacts | Standard lighting model with individual reflected-light channels |
-| `opaque_fragment` | Imprint water, stone pools and depth reflections | Modify outgoing light before renderer colour conversion |
+| `opaque_fragment` | Imprint water | Modify outgoing light before renderer colour conversion |
 | Standalone grid shaders | Contact projection and blur, depth cache, flow and contact atlas | `nodes/pass.js`, `nodes/contacts.js`, `nodes/flow.js`. Top-left screen coordinates, explicit outputs and two attachments for depth |
 | Standalone lit shaders | Reactive near and far bed, crust and flowing mud | `nodes/radiance.js` supplies displaced vertices, shadow nodes, custom radiance and renderer output |
 
 ## Surfaces
 
-`material.js` validates the layers and assembles the surface functions and their shared chunks. Its standard material hook puts the per-vertex state and the final world position (including batching and instancing) into varyings. In the fragment stage it chooses the layer frame, transforms the footprint and sun, mixes up to four surfaces by mask and depth, then applies the finishes below. The corresponding TSL graph uses attributes, world position, derivatives, uniforms and texture nodes. The Surface record carries colour, slope, roughness, metalness, indirect and direct occlusion, depth, porosity and susceptibility to wetting. Its outputs feed standard lighting, with the two occlusion factors applied separately to reflected light.
+`material.js` validates the layers and assembles the surface functions and their shared chunks. Generated patches pass group position to the fragment shader. Standalone materials use world position including batching and instancing. The `state` flag only enables the `groundState` vertex attribute. In the fragment stage it chooses the layer frame, transforms the footprint and sun, mixes up to four surfaces by mask and depth, then applies the finishes below. The corresponding TSL graph uses attributes, world position, derivatives, uniforms and texture nodes. The Surface record carries colour, slope, roughness, metalness, indirect and direct occlusion, depth, porosity and susceptibility to wetting. Its outputs feed standard lighting, with the two occlusion factors applied separately to reflected light.
 
 | Source in `surfaces/` | Grounds and contribution | TSL mapping |
 | --- | --- | --- |
@@ -45,8 +45,8 @@ The original factories own the geometry, material settings, masks, uniform objec
 | --- | --- | --- |
 | `surfaces/base.js`, `surfaces/gravel.js` | Quality-dependent parallax search, finite differences and self-shadowing | Loop, break and mix with the original footprint fades, step counts and light direction |
 | `blades.js`, `scatter.js` | Instanced blade roots, vigour, wind, distance thinning, bent normals and tone. Clod grain, river marks and grit normals. Flower and stem sway and colour | Vertex attributes, local position and normal, time uniform, interpolated tone and standard material inputs |
-| `depth/cache.js`, `depth/structure.js` | Full-screen GLSL3 cache pass with two outputs per ring. Settled setts, sand drifts, worn slabs, tilth and verges replace selected profiles | Clip-space pass, two render attachments, world-addressed texture reads, preserved strip updates |
-| `depth/index.js`, `depth/sprigs.js` | Ground and shadow displacement, focus grid, ring sampling, ray depth, horizon and pool reflections, seated stones, blades, litter and joint sprigs | Vertex position and shadow position, filtered page reads, fragment depth, normal, direct and indirect lighting and output nodes |
+| `depth/cache.js`, `depth/structure.js` | Full-screen GLSL3 cache pass with two outputs per ring. Settled setts, sand drifts, worn slabs, tilth and verges replace selected profiles | Clip-space pass, two render attachments, group-space texture reads, preserved strip updates |
+| `depth/index.js`, `depth/sprigs.js` | Ground and shadow displacement, focus grid, ring sampling, ray depth, horizon occlusion and wet film, seated stones, blades, litter and joint sprigs | Vertex position and shadow position, filtered page reads, fragment depth, normal, direct and indirect lighting and output nodes |
 | `contacts.js` | Height-clipped model footprint and separable 17-tap blur with readback | Project world XZ, discard outside the Y range, blur two render targets and read back asynchronously |
 
 ## Weather, paths and interaction
@@ -55,8 +55,8 @@ The original factories own the geometry, material settings, masks, uniform objec
 | --- | --- | --- |
 | `material.js`, `mineral.js`, `weather.js` | Local wear, dust, planting, caps, drops, porous dampening, film, climate, grit and mineral highlights | Reuse field maps, layer state and sun. Apply the same masks to colour, roughness, metalness, slopes and occlusion |
 | `furrows.js` | Plough rows, optional field mask, alpha and furrow normals on a host material | World coordinates, mask sampler, derivatives and standard material channels |
-| `paving.js`, `paths/` | Paving grain, stone state, colour, roughness and normal on individual and instanced pieces. Paths reuse these materials | Instance attributes, world position and grain sampler. Keep path layout, mitres, cuts and grading on the CPU |
-| `stone-field.js`, `stone-seams.js`, `stone-water.js` | Joint bed variants, sockets, wear mask, rain, polished crystals, inlet metal, seam shading, pool depth, normals and reflected sky | Shared surface graph plus attributes, texture samples, basin parameters, standard shading and final radiance |
+| `paving.js`, `paths/` | Paving grain, stone state, colour, roughness and normal on individual and instanced pieces. Paths reuse these materials | Instance attributes and a grain sampler in group coordinates for generated paving or world coordinates for a shared material. Keep path layout, mitres, cuts and grading on the CPU |
+| `stone-field.js`, `stone-seams.js`, `stone-water.js` | Joint bed variants, sockets, wear mask, rain, polished crystals, inlet metal, seam shading, pool depth and ripples | Shared surface graph plus attributes, texture samples, basin parameters and standard lighting |
 | `tracks.js`, `sole-map.js`, `wheel-map.js`, `water.js` | Track directions, tread, sole pages and wheel beds. Pooled water shades by clearance, wave slope and Fresnel | Field and atlas lookups, contact and wetness masks, separate transparent water surface |
 | `reactive/index.js`, `reactive/shaders.js` | One shader pair for near and far deformation and instanced crust. Packed integer heights, trails, local occlusion, snow, mud, dry and wet sand, debug views, shadows and fog | Integer texture loads, bit casts, vertex displacement, interpolated state, fragment lighting and renderer output. Reuse the deformation field, mesh and crust |
 | `litter/index.js`, `litter/grain.js`, `litter/gravel-contact.js` | Leaf and bark markings, veins, normals, transmission, roughness and host contact darkening | Instance and vertex attributes, material channels, directional light contribution and contact texture |
@@ -77,26 +77,28 @@ The CPU solvers, height queries, mesh builders, generated textures, layer bakes,
 
 - Initialize the renderer before contact baking, depth preparation or flow creation. Await `bakeContacts` and `depth.prepare`. Both entries share the same ground update and disposal calls. Dispose a depth attachment before disposing its ground.
 - A standard node host keeps its original normal, roughness and metalness inputs. Custom vertex and fragment stages and physical materials are unsupported as hosts. A classic standard host stays usable with its original renderer. Use the material returned by the node factory.
+- In custom functions, put `return` at function level or at the end of a top-level `if` arm. Returns in `else`, loops and nested blocks fail at shader build time.
 - The surface registry is shared. A new description may use the same expression vocabulary as the built-ins. Arbitrary GLSL extensions, shader chunks, function overloading and other loop forms are outside that vocabulary. Unsupported syntax or missing inputs throw when building the affected shader.
 - The node renderer binds resident textures. Multiple dirty rectangles in a reactive update are therefore coalesced into a full packed-bed upload. Unchanged draws reuse the upload. Test bandwidth at the intended resolution.
-- Ground depth uses filterable terrain maps and two half-float cache attachments. With the WebGL2 backend it needs float linear filtering and a renderable half-float format. Flow additionally needs renderable, filterable 32-bit floats. Complex four-layer stacks, shadows and environment maps compete for the device's texture slots.
+- Ground depth needs renderable half-float targets. Ground fields and depth use byte or half-float interpolation and explicit loads for float32 samples. The offline WebGPU shader test builds the ground and depth pages with `float32-filterable` disabled. It checks bindings and generated loads. It cannot verify images on devices without the feature. The separate flow view requires renderable, filterable 32-bit floats. Check the texture limit when combining relief, tracks, weather, shadows or environment maps. On Three r187 a blend of slabs and sand with relief, tracks and leaf litter uses 16 fragment texture slots. Each directional shadow needs one more.
+- Flow and reactive ground use built-in daylight by default. Both renderers share the [scene light selection](REACTIVE.md) for `light: 'scene'`.
 - The renderer supplies PBR lighting, derivatives, shadows, fog and output conversion. In particular flow uses the renderer's shadow filter. The classic renderer's fixed PCF rotation is specific to its shader chunk. Compare shadows separately from the material-only run.
 
 ## Parity notes
 
-The verified run at `0071df0` on an RTX 3080 Laptop with Chrome 159 and Three r187 passed all 250 pairs with no failures. Both backends covered all 125 scenes. The images also matched on visual inspection. These results cover the default comparison settings and precede the graph optimization described under [compilation](#compilation).
+The image comparison on an RTX 3080 Laptop with Chrome 159 and Three r187 passed all 500 pairs with no failures. Both backends covered all 125 scenes in a close view at high quality and a plan view at medium quality. These results cover the default comparison settings.
 
 | Node backend | Highest mean absolute RGB error, in sRGB levels out of 255 |
 | --- | --- |
-| WebGPU | 2.466 for `surface-ashStripes`, 1.926 for `surface-volcanic`, then 0.782 for `preset-lavaHeath` |
-| WebGL2 | 0.070 for `growth-cups` |
+| WebGPU | 2.732 (ash stripes) |
+| WebGL2 | 0.072 (growth cups) |
 
 The node entry remains **experimental** because hardware validation covers one GPU, browser and Three.js revision.
 
 - **Terrain relief.** An assignment inside a conditional left Three free to restore the raw sprig template before projection. Both the colour and shadow paths now commit a fitted position outside the condition. Rejected sprigs collapse to zero area.
 - **Pebbles and soil.** The WebGL2 fallback inferred an integer input for a byte attribute bound through a floating-point vertex pointer. The adapter expands `fragmentKind` to floats with the same 0, 1 and 2 codes. This affects seven surfaces and five presets. Normalized stone wear still uses its original normalized samples.
 - **Lichen, field panels and honeycomb rock.** ANGLE D3D11 probes reproduced incorrect per-site values when temporaries were declared outside nested searches. On r187 and newer, the GL graph declares each temporary inside the loop. On r185–186 it walks the same nine sites in a single loop where control flow permits.
-- **Leaves and shoots.** The directly installed litter hook interprets WebGLRenderer's second argument as a truthy flag. The node entry follows that existing branch, including the default zero vector for absent `leafState`. Only the vertex stage defines `USE_INSTANCING`, so the weather fragment adds the same pore and rib highlights to instanced moss.
+- **Leaves and shoots.** Both renderers now use the `blade` attribute for loose litter and roots. Pressed weather deposits use `leafState`. The previous image comparisons predate this change.
 - **Ash stripes and volcanic rock.** In isolated ANGLE D3D11 tests a selected tint multiplied by itself after a nested search produced the unsquared value. The WebGPU calculation preserved the square. The original images show darker highlights on ash and a smaller change on volcanic grains. The node entry keeps the shared expression. Changing brightness globally would alter the result on other drivers.
 - **Flow.** Mirroring the solver texture in memory and filtering at `1-v` rounded bilinear weights differently on D3D11. The raw `view.target` now reads back in CPU row order on both backends, starting at minimum Z. When sampling that raw target through TSL on the WebGL2 backend, flip the UV's Y component to cancel Three's automatic render-target conversion. For visible contact, use `view.surfaceMap` with ordinary TSL coordinates as before.
 

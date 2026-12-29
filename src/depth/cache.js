@@ -1,10 +1,13 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
-import { Camera, GLSL3, HalfFloatType, Mesh, PlaneGeometry, RepeatWrapping, ShaderMaterial, Vector3, WebGLRenderTarget } from 'three'
+// Changed page sampling to use the same layer transforms as the surface.
+import { Camera, DataTexture, GLSL3, HalfFloatType, Mesh, PlaneGeometry, RedFormat, RepeatWrapping, ShaderMaterial, Vector3, WebGLRenderTarget } from 'three'
 import { contactMap } from './contacts.js'
+import { shaderFields } from '../fields.js'
+import { QUALITY } from '../quality.js'
 import { profiles } from './structure.js'
-import { surfaceChunks } from '../material.js'
+import { sampleLayer, surfaceChunks } from '../material.js'
 import { TRACK_GLSL } from '../tracks.js'
 import { INPUT_GLSL } from '../shading.js'
 
@@ -31,27 +34,20 @@ export function strips(n,x,y,a,b,emit) {
   }
 }
 
-function layerCode({surface, cos, sin, scale, tint}, i, layers) {
+function layerCode({surface}, i, layers) {
   // At unit opacity the upper layer owns every cached channel.
   const visible = layers.slice(i+1).map((_,k)=>' && weights['+(i+k)+']<1.').join('')
-  const R = 'mat2(' + [cos,-sin,sin,cos].map(v=>v.toFixed(9)).join() + ')'
-  const k = scale.toFixed(8)
   return `{
     float m=${i ? 'weights['+(i-1)+']' : '1.'};
     if(m>0.${visible}){
       Surface t=blank;
-      mat2 rot=${R};
-      gDx=rot[0]*pitch/${k}; gDy=rot[1]*pitch/${k}; gFp=min(pitch,.004)/${k};
       gAo=1.; gLit=1.;
-      ${surface.paint ? 'readBake(gBake'+i+',p,'+surface.relief.toFixed(7)+');' : ''}
-      ${surface.shader ?? surface.name}Surface(rot*(p+${surface.name==='slabs'?'.24*':''}warp)/${k},t);
+      ${sampleLayer(surface, i, surface.name === 'slabs' ? '(p+.24*warp)' : '(p+warp)')}
       #ifdef TRACKS
         ${surface.family==='loose' && !surface.maps ? 'tracks(t);' : ''}
       #endif
       if(t.wets<.5 || ${!!surface.maps}) t.ao=gAo;
-      t.depth*=${k};
-      t.slope=t.slope*rot;
-      ${tint ? 't.colour*=vec3('+tint.map(v=>v.toFixed(6)).join()+');' : ''}
+      t.colour*=gLayerTint${i};
       float zone=m*(1.-m)*4.;
       float a=smoothstep(.22,.78,m+zone*(clamp((t.depth-s.depth)*14.,-.28,.28)+.44*(grain.r-.5)));
       ${i && surface.name==='sand' ? 'a=driftCover(p,m,s.depth,t);' : ''}
@@ -85,10 +81,14 @@ layout(location=0) out vec4 paintOut;
 layout(location=1) out vec4 shapeOut;
 void main(){
   float pitch=page.z;
+  vec2 wx=vec2(pitch,0.), wy=vec2(0.,pitch);
+  vec3 V=vec3(0.,1.,0.);
+  float fp=min(pitch,.004);
+  gDx=wx; gDy=wy; gFp=fp;
   vec2 p=(gl_FragCoord.xy+page.xy)*pitch;
   vec2 uv=(p-gBox.xy)/gBox.zw;
   vec2 n=vec2(textureSize(dTerrain,0)), sampleAt=(uv*(n-1.)+.5)/n;
-  gWp=vec3(p.x,textureLod(dTerrain,sampleAt,0.).x,p.y);
+  gWp=vec3(p.x,linearField(dTerrain,sampleAt).x,p.y);
   gState=textureLod(dState,sampleAt,0.);
   #ifdef TRACKS
     trackStart(p,vec2(pitch,0.),vec2(0.,pitch));
@@ -212,10 +212,21 @@ void main(){
 }
 
 export function cache(ground,n,map,state) {
-  const contacts = contactMap(ground)
+  // A low-quality ground can add stones later. Keep the sampler bound
+  // so an already compiled page pass also sees the first contact map.
+  let contacts, empty = null
+  if (ground.layers.some(l => l.surface.stones || l.surface.clods)) {
+    empty = new DataTexture(new Uint8Array(1), 1, 1, RedFormat)
+    empty.needsUpdate = true
+  }
+  function footprints(){
+    if(empty && !QUALITY[ground.quality].stones) return empty
+    if(contacts===undefined) contacts=contactMap(ground)
+    return contacts ?? empty
+  }
   const page = new Vector3(), camera = new Camera()
   const material = new ShaderMaterial({
-    glslVersion: GLSL3, uniforms: {...ground.uniforms,dContacts:{value:contacts},dTerrain:{value:map},dState:{value:state},page:{value:page}},
+    glslVersion: GLSL3, uniforms: {...shaderFields(ground.uniforms),dContacts:{value:footprints()},dTerrain:{value:map},dState:{value:state},page:{value:page}},
     vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader: fragment(ground.layers,!!ground.uniforms.gTrack.value), depthTest:false, depthWrite:false
   })
@@ -251,6 +262,12 @@ export function cache(ground,n,map,state) {
   return {
     uniforms,
     invalidate,
+    setQuality(){
+      const map=footprints()
+      if(map===material.uniforms.dContacts.value) return
+      material.uniforms.dContacts.value=map
+      invalidate()
+    },
     // Queue the MRT variant before generating the remaining CPU geometry.
     // Avoid allocating an unused level when opening at standing height.
     prepare(r){
@@ -290,6 +307,7 @@ export function cache(ground,n,map,state) {
       return pixels
     },
     dispose(){
+      empty?.dispose()
       contacts?.dispose()
       quad.geometry.dispose()
       material.dispose()

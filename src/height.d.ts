@@ -113,7 +113,8 @@ export interface Grounds {
   /** Samples the ground and writes all fields into `out` when supplied. */
   sample<T extends object = {}>(x: number, z: number, out?: T): T & GroundSample
   at(x: number, z: number): number
-  normal(x: number, z: number, step?: number): GroundNormal
+  /** Writes into out when supplied, otherwise returns a new normal. */
+  normal(x: number, z: number, step?: number, out?: number[]): GroundNormal
   /** Displaces geometry from its original vertex heights; repeated calls do not accumulate. */
   apply(geometry: BufferGeometry, options?: ApplyGroundOptions): BufferGeometry
 }

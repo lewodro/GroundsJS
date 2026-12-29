@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Updated the growth copy to pack the public float samples.
 import * as T from 'three'
 import {createSurfaces} from '../../src/surfaces.js'
 import {createGrounds} from '../../src/height.js'
@@ -266,14 +267,14 @@ function seatCushions(bed,anchor,width) {
   // separate, shallow growth map in the same world coordinates.
   const source=bed.uniforms.gDeposit.value
   const {data,width:cols,height:rows}=source.image
-  const map=data.slice()
+  const map=Uint16Array.from(data,T.DataUtils.toHalfFloat)
   for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
     const x=anchor+width*((i+.5)/cols-.5),z=width*((j+.5)/rows-.5)
     const k=4*(i+j*cols),cover=mossCover(x,z)
-    map[k]=cover*.82
-    map[k+3]=cover*(.018+.016*swellNoise(x*13,z*17,106))
+    map[k]=T.DataUtils.toHalfFloat(cover*.82)
+    map[k+3]=T.DataUtils.toHalfFloat(cover*(.018+.016*swellNoise(x*13,z*17,106)))
   }
-  const growth=new T.DataTexture(map,cols,rows,T.RGBAFormat,T.FloatType)
+  const growth=new T.DataTexture(map,cols,rows,T.RGBAFormat,T.HalfFloatType)
   growth.minFilter=growth.magFilter=T.LinearFilter
   growth.needsUpdate=true
   bed.uniforms.gDeposit.value=growth

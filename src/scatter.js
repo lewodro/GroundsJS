@@ -21,6 +21,12 @@ import { LAWN_HEIGHT } from './mesh.js'
 const STONES = [0xc9bda6, 0xc0ae8d, 0xb59f7c, 0xaea690, 0xd6cfbf, 0x8f8776],
   UP = new Vector3(0, 1, 0)
 
+// Ground depth replaces this gradient with a differentiated crust height.
+export const clodNormal = `vec2 bump=crumbs.gb+grit.gb-1.;
+        vec3 grainNormal=gritX*bump.x+gritZ*bump.y;
+        grainNormal-=normal*dot(normal,grainNormal);
+        normal=normalize(normal+grainNormal*.83*step(1.5,pieceKind));`
+
 /** Bodies of the loose stones. Cell, position and radius match the shadows drawn in the ground. */
 export function createStones({ at, path, loose, centre, size }) {
   const list = []
@@ -239,17 +245,21 @@ export function createClods({ at, normal, kind, kinds, centre, size, mineral }) 
       )
     material.customProgramCacheKey = () => 'ground-grit-' + soil + river
     material.onBeforeCompile = (shader) => {
+      const basis = soil ? 'varying vec3 gritX, gritZ;\n' : ''
       shader.uniforms.gMineral = mineral
       shader.vertexShader =
+        basis +
         (river || soil ? 'attribute float fragmentKind;' : '') +
         'varying vec3 gritPoint; varying float crust; varying float pieceKind;\n' +
         shader.vertexShader.replace(
           '#include <project_vertex>',
           '#include <project_vertex>\npieceKind=' +
             (river || soil ? 'fragmentKind' : '0.') +
-            '; crust=position.y; gritPoint=(instanceMatrix*vec4(transformed,1.)).xyz;',
+            '; crust=position.y; gritPoint=(instanceMatrix*vec4(transformed,1.)).xyz;' +
+            (soil ? 'gritX=normalize(modelViewMatrix[0].xyz); gritZ=normalize(modelViewMatrix[2].xyz);' : ''),
         )
       shader.fragmentShader =
+        basis +
         'uniform sampler2D gMineral; varying vec3 gritPoint; varying float crust; varying float pieceKind;\n' +
         shader.fragmentShader.replace(
           '#include <color_fragment>',
@@ -275,7 +285,7 @@ export function createClods({ at, normal, kind, kinds, centre, size, mineral }) 
           `#include <normal_fragment_maps>
         vec4 crumbs=texture2D(gMineral,(gritPoint.xz+gritPoint.y*vec2(.51,.81))*.67);
         diffuseColor.rgb*=mix(1.,(.52+1.12*crumbs.r)*(.49+.59*smoothstep(.15,.55,crust)),step(1.5,pieceKind));
-        normal=normalize(normal+vec3(crumbs.gb+grit.gb-1.,0.)*.83*step(1.5,pieceKind));`,
+        ${clodNormal}`,
         )
     }
   }

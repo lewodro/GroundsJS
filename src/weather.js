@@ -597,6 +597,13 @@ export function setLitterRange(geometry, count) {
   geometry.setDrawRange(0, lo ? ends[lo - 1] : 0)
 }
 
+export function checkLitterMix(w) {
+  const mix = w?.litterMix
+  if (mix == null || !(w.litter || w.moss || w.weeds)) return
+  if (mix.length !== 4 || !mix.every(v => Number.isFinite(v) && v >= 0) || !mix.some(v => v > 0))
+    throw new RangeError('Expected four litter weights with positive sum')
+}
+
 // Batch small folded leaves, splinters and shoots into one shadow caster per tile.
 export function deposits(w, map, deposit, size, centre, top, joint, surface, exposed, leafContact) {
   const camp = surface === 'campSoil'
@@ -621,12 +628,16 @@ export function deposits(w, map, deposit, size, centre, top, joint, surface, exp
         '#include <color_fragment>',
         `#include <color_fragment>
       #ifndef USE_INSTANCING
+        // Blend unresolved pores and bark cracks to their mean coverage.
+        vec2 uvStep=fwidth(litterUV);
         float pore=fract(52.982*fract(dot(floor(localPoint.xz*1540.),vec2(.06711,.00584))));
+        pore=mix(pore,.5,smoothstep(.25,.5,length(fwidth(localPoint.xz))*1540.));
         diffuseColor.rgb*=.49+1.14*pore;
         if(litterUV.x>=4.){
           float t=litterUV.x-4.;
           float crack=sin(21.*litterUV.y+3.*sin(18.*t)+pore*1.9);
-          diffuseColor.rgb*=.57+.56*smoothstep(-.85,.3,crack)+.57*step(.95,t);
+          float blur=smoothstep(1.57,3.14,21.*uvStep.y+54.*uvStep.x);
+          diffuseColor.rgb*=.57+.56*mix(smoothstep(-.85,.3,crack),.5925,blur)+.57*step(.95,t);
         }else if(litterUV.x<2.){
           float rib=abs(litterUV.y);
           float vein=abs(fract(6.*litterUV.x-1.6*rib)-.5);
@@ -638,8 +649,6 @@ export function deposits(w, map, deposit, size, centre, top, joint, surface, exp
   const colour = new Color()
   const mix = w.litterMix ?? [0.46, 0.14, 0.12, 0.28]
   const total = mix.reduce((a, b) => a + b, 0)
-  if (mix.length !== 4 || !mix.every((v) => Number.isFinite(v) && v >= 0) || total <= 0)
-    throw new RangeError('Expected four litter weights with positive sum')
   const x0 = centre[0] - size[0] / 2,
     z0 = centre[1] - size[1] / 2
   // Reuse a staging buffer across patches. Only the occupied prefix survives

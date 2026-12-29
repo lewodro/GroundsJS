@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Changed refraction to use the rotated view direction.
 import { reliefGLSL, smooth } from './base.js'
 
 const shape = { relief: .009, feature: .042, mean: .004 }
@@ -50,7 +51,7 @@ void puddleIceSurface(vec2 p, inout Surface s) {
   s.colour=mix(mix(vec3(.12,.115,.104),vec3(.43,.51,.56),cloud.r),vec3(.7,.79,.81),frost);
   s.colour*=.82+.36*crystal.g;
   // Air lenses caught below a lifted plate and long tensile seams.
-  vec3 ray=refract(normalize(gWp-cameraPosition),vec3(0.,1.,0.),1./1.31);
+  vec3 ray=refract(-gV,vec3(0.,1.,0.),1./1.31);
   vec2 travel=ray.xz/max(.5,-ray.y);
   // A thin shelf shows the silty bed. Deeper, compacted pockets
   // scatter more light and displace the bed further than trapped air.

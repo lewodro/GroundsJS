@@ -1,3 +1,4 @@
+// Updated thickness checks to use the public float samples.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Vector3 } from 'three'

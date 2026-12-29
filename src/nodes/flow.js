@@ -90,7 +90,7 @@ function passes(renderer) {
   }
 }
 
-export function createFlowView(flow, renderer, side) {
+export function createFlowView(flow, renderer, options) {
   requireRenderer(renderer)
   // view() draws once before returning its disposer. On an initial shader
   // error let it finish construction so its solver and targets can be freed.
@@ -102,13 +102,13 @@ export function createFlowView(flow, renderer, side) {
     try { render(mesh) }
     catch (error) { failure = error }
   }
-  const result = view(flow, adapter, side)
+  const result = view(flow, adapter, options)
   adapter.render = render
   try {
     if (failure) throw failure
     for (const mesh of result.group.children) {
       if (mesh.material.isShaderMaterial) {
-        mesh.material = radianceMaterial(mesh.material, displacement, fragment, false, 'world')
+        mesh.material = radianceMaterial(mesh.material, displacement, fragment, false, 'world', 'flowNormal')
       } else {
         mesh.material = nodeMaterial(mesh.material)
         if (mesh.customDepthMaterial)

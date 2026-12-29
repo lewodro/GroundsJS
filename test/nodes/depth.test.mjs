@@ -1,19 +1,212 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
-// Modified to check sprig displacement and reuse of the relief sampler.
+// Modified to check sprig displacement, relief sampler reuse and depth quality restoration.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BoxGeometry, Color, InstancedMesh, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene } from 'three'
+import { BoxGeometry, Color, FloatType, NearestFilter, InstancedMesh, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import * as gl from 'groundsjs'
 import * as nodes from 'groundsjs/nodes'
 import { build, maps, rendererFor } from './build.mjs'
+import { fieldUpload } from '../../src/fields.js'
 
 const camera = new PerspectiveCamera(50, 1, 0.1, 100)
 camera.position.set(0.11, 0.51, 0.23)
 camera.lookAt(0, 0, 0)
 camera.updateMatrixWorld()
+
+test('switching distance leaves the depth grid active and samples the original near mesh', () => {
+  for (const api of [gl, nodes]) {
+    const ground = api.createSurfaces({ size: [1, 1], cell: .04, layers: ['sand'], weather: { wet: .1 } })
+    const near = ground.mesh.geometry
+    const far = camera.clone()
+    far.position.z = 20
+    ground.update(far)
+    const distant = ground.mesh.geometry
+    assert.notEqual(distant, near)
+    const depth = api.createGroundDepth(ground, { quality: 'low' })
+    try {
+      const grid = ground.mesh.geometry
+      ground.update(camera)
+      assert.equal(ground.mesh.geometry.id, grid.id)
+      if (api === gl) {
+        const shader = { uniforms: {}, vertexShader: '', fragmentShader: '' }
+        ground.mesh.material.onBeforeCompile(shader)
+        const { width, height } = shader.uniforms.dTerrain.value.image
+        assert.equal(width * height, near.attributes.position.count)
+      }
+      depth.setEnabled(false)
+      ground.update(far)
+      assert.equal(ground.mesh.geometry.id, distant.id)
+      depth.setEnabled(true)
+      ground.update(far)
+      assert.equal(ground.mesh.geometry.id, grid.id)
+    } finally { depth.dispose(); ground.dispose() }
+  }
+})
+
+for (const surface of ['ploughed', 'gravel', 'lawn']) {
+  test('depth follows lazy batches and quality changes on ' + surface, () => {
+    for (const api of [gl, nodes]) {
+      const ground = api.createSurfaces({ size: [1, 1], textures: maps(), layers: [surface], quality: 'low' })
+      const depth = api.createGroundDepth(ground, { quality: 'low' })
+      const renderer = rendererFor()
+      renderer.render = () => {}
+      const shifted = mesh => {
+        if (api === nodes) return build(mesh).vertex.includes('grounds_heightAt')
+        const shader = { uniforms: {}, vertexShader: '#include <project_vertex>', fragmentShader: '' }
+        mesh.material.onBeforeCompile(shader, renderer)
+        return shader.vertexShader.includes('heightAt(anchor')
+      }
+      try {
+        depth.update(renderer, camera)
+        for (const quality of ['low', 'medium', 'high']) {
+          ground.setQuality(quality)
+          ground.update(camera)
+          if (quality === 'low' && surface !== 'lawn') continue
+          const batch = ground.group.getObjectByName('grounds-stones') ??
+            (ground.group.getObjectByName('grounds-clods') ?? ground.group.getObjectByName('grounds-blades')).children[0]
+          assert.ok(shifted(batch), quality)
+          if (surface !== 'lawn') {
+            assert.ok(batch.customDepthMaterial)
+            if (api === nodes) assert.ok(batch.material.castShadowPositionNode)
+          }
+          depth.setEnabled(false)
+          assert.ok(!shifted(batch))
+          depth.setEnabled(true)
+          assert.ok(shifted(batch))
+        }
+      } finally { depth.dispose(); ground.dispose() }
+    }
+  })
+}
+
+test('depth quality upgrades restore node-compatible clod attributes', () => {
+  const ground = nodes.createSurfaces({ size: [1, 1], textures: maps(), layers: ['ploughed'], quality: 'low' })
+  const depth = nodes.createGroundDepth(ground, { quality: 'low' })
+  try {
+    ground.setQuality('high')
+    function assertRestored() {
+      const restored = []
+      ground.group.traverse(object => {
+        const channel = object.isMesh && object.geometry.attributes.fragmentKind
+        if (channel) restored.push(channel.array.constructor.name)
+      })
+      assert.ok(restored.length > 0, 'expected restored clod batches')
+      assert.ok(restored.every(type => type === 'Float32Array'), `restored fragmentKind types: ${restored.join(', ')}`)
+    }
+    depth.setEnabled(false)
+    assertRestored()
+    depth.setEnabled(true)
+    depth.setEnabled(false)
+    assertRestored()
+    depth.dispose()
+    assertRestored()
+  } finally { depth.dispose(); ground.dispose() }
+})
+
+test('distant ground groups keep relief coordinates local through projection', () => {
+  for (const options of [{ layers: ['cobbles'] }, { layers: ['sand'], imprints: true }, { textures: maps() }]) {
+    const make = api => (options.layers ? api.createSurfaces : api.createGround)({ ...options, size: [1, 1], quality: 'low' })
+    const a = make(gl), b = make(nodes)
+    try {
+      for (const ground of [a, b]) ground.group.position.set(10000, 0, -10000)
+      const shader = { uniforms: {}, vertexShader: '#include <begin_vertex>\n#include <project_vertex>',
+        fragmentShader: '#include <common>\n#include <normal_fragment_maps>' }
+      a.mesh.material.onBeforeCompile(shader)
+      assert.match(shader.vertexShader, /gWp = transformed;/)
+      assert.ok(!shader.fragmentShader.includes('cameraPosition - gWp'))
+      assert.ok(!shader.fragmentShader.includes('distance(cameraPosition, gWp)'))
+      for (const backend of ['webgl', 'webgpu']) {
+        const { vertex, fragment } = build(b.mesh, backend)
+        assert.ok(vertex.includes('ground_gWp') && fragment.includes('ground_gWp'))
+        assert.ok(!fragment.includes('cameraPosition - positionWorld'))
+      }
+    } finally { a.dispose(); b.dispose() }
+  }
+})
+
+test('grass, clods, litter and moving fields use the same precise projection as the ground', () => {
+  const renderer = rendererFor()
+  renderer.render = () => {}
+  const options = { size: [1, 1], textures: maps() }
+  const grounds = [
+    nodes.createSurfaces({ ...options, layers: ['ploughed', { surface: 'lawn', mask: x => .5 + x }] }),
+    nodes.createLitter({ ...options, bedType: 'ivy', density: 80 }),
+    nodes.createReactiveGround({ resolution: 128, size: 4 }),
+    nodes.createFlowView(nodes.createFlow({ resolution: 32, size: 4 }), renderer),
+  ]
+  try {
+    const seen = new Set()
+    for (const ground of grounds) {
+      ground.update(camera)
+      ground.group.traverse(mesh => {
+        if (!mesh.isMesh || seen.has(mesh.material)) return
+        seen.add(mesh.material)
+        for (const backend of ['webgl', 'webgpu'])
+          assert.ok(build(mesh, backend).vertex.includes('highpModelViewMatrix'), mesh.name || mesh.parent.name)
+      })
+    }
+  } finally { for (const ground of grounds) ground.dispose() }
+})
+
+test('WebGPU builds blended ground and depth pages without float32-filterable', () => {
+  const options = { float32Filterable: false }
+  const renderer = rendererFor('webgpu', options)
+  const ground = nodes.createSurfaces({
+    // Sand actually uses the tracks. r188 removes unused loads on gravel and lawn.
+    layers: ['sand', { surface: 'lawn', mask: x => .5 + x }], size: [.6,.6],
+    textures: maps(), tracks: [{ points: [[-1,0],[1,0]] }],
+  })
+  let depth, page
+  function check(mesh, target) {
+    const { builder, fragment } = build(mesh, 'webgpu', target, false, null, options)
+    assert.equal(builder.renderer.hasFeature('float32-filterable'), false)
+    const fields = builder.uniforms.fragment.filter(u => u.node.value?.isDataTexture)
+    for (const { name, node } of fields) if (node.value.type === FloatType) {
+      assert.equal(node.value.minFilter, NearestFilter)
+      assert.equal(node.value.magFilter, NearestFilter)
+      assert.ok(fragment.includes('textureLoad( ' + name + ','))
+      assert.ok(!fragment.includes('textureSample( ' + name + ','))
+    }
+    assert.ok(fragment.includes('textureLoad('))
+    assert.ok(fragment.includes('textureSample('))
+    return fields
+  }
+  try {
+    assert.equal(renderer.hasFeature('float32-filterable'), false)
+    const fields = check(ground.mesh, null)
+    for (const key of ['gMap', 'gMask', 'gTrack'])
+      assert.ok(fields.some(u => u.node.value === fieldUpload(ground.uniforms[key].value)), key)
+    depth = nodes.createGroundDepth(ground, { quality: 'low' })
+    renderer.render = quad => { page ??= check(quad, renderer.getRenderTarget()) }
+    assert.ok(depth.update(renderer, camera) > 0)
+    assert.ok(page.some(u => u.node.value.type === FloatType))
+    for (const key of ['gMap', 'gMask', 'gTrack'])
+      assert.ok(page.some(u => u.node.value === fieldUpload(ground.uniforms[key].value)), 'page ' + key)
+    check(ground.mesh, null)
+  } finally { depth?.dispose(); ground.dispose() }
+})
+
+test('depth works on a WebGL2 backend with half float targets alone', () => {
+  const ground = nodes.createSurfaces({ size: [.5, .5], layers: ['slabs'] })
+  const depth = nodes.createGroundDepth(ground, { quality: 'low' })
+  const renderer = rendererFor('webgl')
+  let probes = 0
+  renderer.backend.extensions.has = name => { probes++; return name === 'EXT_color_buffer_half_float' }
+  renderer.render = () => {}
+  try {
+    assert.ok(depth.update(renderer, camera) > 0)
+    const first = probes
+    assert.equal(depth.update(renderer, camera), 0)
+    assert.equal(probes, first, 'reuse the page adapter across frames')
+    const other = rendererFor('webgpu')
+    other.render = () => {}
+    assert.ok(depth.update(other, camera) > 0, 'a new renderer needs its own resident pages')
+  }
+  finally { depth.dispose(); ground.dispose() }
+})
 
 test('a raised bed, holes and the loose gravel edge use the same height and contacts', () => {
   assert.equal(nodes.createGrounds, gl.createGrounds)

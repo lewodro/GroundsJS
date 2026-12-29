@@ -79,6 +79,20 @@ export interface GroundUniform<T = unknown> {
   value: T
 }
 export type GroundUniforms = Record<string, GroundUniform>
+/** Field textures keep a writable Float32Array in image.data. Set needsUpdate after editing it. */
+type GroundMaps = GroundUniforms & {
+  gMap: GroundUniform<DataTexture>
+  gCover: GroundUniform<DataTexture | null>
+}
+type SurfaceMaps = GroundMaps & {
+  gMask: GroundUniform<DataTexture | null>
+  gTrack: GroundUniform<DataTexture | null>
+  gDeposit?: GroundUniform<DataTexture>
+  gWeather?: GroundUniform<DataTexture>
+  gCaps?: GroundUniform<DataTexture>
+}
+/** Decode the shader input to interleaved floats. An optional output must match its component count. */
+export function readField(texture: DataTexture, out?: Float32Array): Float32Array
 
 export interface GroundEdgeOptions {
   /** Maximum movement of the lawn outline, in metres (0 to 0.2). */
@@ -92,7 +106,7 @@ export interface GroundCover {
   near: number
   /** Distance from the camera at which plants disappear, in metres. */
   far: number
-  /** Writes linear red, green, blue and covered share (RGBA, each 0 to 1) to `out`. */
+  /** Writes linear RGB and a covered share from 0 to 1. RGB may exceed 1. */
   colour(x: number, z: number, out: [number, number, number, number]): void
 }
 
@@ -136,7 +150,7 @@ export interface CreateGroundOptions {
 export interface Ground {
   group: Group
   mesh: Mesh
-  uniforms: GroundUniforms
+  uniforms: GroundMaps
   readonly quality: QualityLevel
   /** Height at a walkable point, or null over a hole or outside the extent. */
   at(x: number, z: number): number | null
@@ -315,7 +329,10 @@ export type GroundWeather = Partial<Record<'moisture' | 'shade' | 'age' | 'slope
   & { growth: GrowthMode }
   & { edge: SignedDistance, wind: XZPoint, seed:number, litterBed: FieldValue, litterMix: readonly [needles:number,twigs:number,bark:number,leaves:number] }>
 export interface SurfaceShadingOptions {
-  weather?: GroundWeather
+  /** null disables the default weather on surfaces that supply it. */
+  weather?: GroundWeather | null
+  /** Caller-owned host for the ground or joint bed. Stones and litter have their own materials. */
+  material?: MeshStandardMaterial
   layers: SurfaceLayers
   size?: XZSize
   centre?: XZPoint
@@ -351,8 +368,8 @@ export interface CreateSurfacesOptions extends SurfaceShadingOptions {
 export interface SurfaceMaterialOptions extends SurfaceShadingOptions {
   height?: ScalarFunction
   upOnly?: boolean
+  /** Read the groundState vertex attribute while keeping world-space shading. */
   state?: boolean
-  material?: MeshStandardMaterial
 }
 
 export interface FieldMap {
@@ -364,13 +381,13 @@ export interface FieldMap {
 
 export interface SurfaceMaterial {
   material: MeshStandardMaterial
-  uniforms: GroundUniforms
+  uniforms: SurfaceMaps
   layers: ResolvedSurfaceLayer[]
   info: FieldMap
   mask: FieldMap | null
   track: FieldMap | null
-  climate?: FieldMap
-  deposit?: FieldMap
+  climate?: FieldMap | null
+  deposit?: FieldMap | null
   readonly quality: QualityLevel
   setCover(cover: GroundCover | null): void
   setContacts(contacts: readonly ContactInput[]): void
@@ -381,11 +398,10 @@ export interface SurfaceMaterial {
   dispose(): void
 }
 
-export interface SurfacesGround {
-  readonly grid?: import("./height.js").GroundGrid
+interface SurfaceResult {
   group: Group
   mesh: Mesh
-  uniforms: GroundUniforms
+  uniforms: SurfaceMaps
   layers: ResolvedSurfaceLayer[]
   readonly quality: QualityLevel
   /** Height of the blended ground, or null outside the extent. */
@@ -402,7 +418,14 @@ export interface SurfacesGround {
   dispose(): void
 }
 
+type WithImprints = { imprints: Exclude<CreateSurfacesOptions['imprints'], false | undefined> }
+type WithGrid = { readonly grid: import('./height.js').GroundGrid }
+type Regular = { readonly grid?: undefined }
+export type SurfacesGround = SurfaceResult & (Regular | WithGrid)
+
 /** Builds a ground mesh from one to four registered surface layers. */
+export function createSurfaces(options: CreateSurfacesOptions & WithImprints): SurfacesGround & WithGrid
+export function createSurfaces(options: CreateSurfacesOptions & { imprints?: false }): SurfacesGround & Regular
 export function createSurfaces(options: CreateSurfacesOptions): SurfacesGround
 
 /** Applies GroundsJS surface shading to an existing standard material. */
@@ -449,7 +472,7 @@ export interface SplashOptions {
 /** Returns a dampness field for one or more fountain sources. */
 export function splash(sources: readonly SplashSource[], options?: SplashOptions): ScalarFunction
 
-/** Loads the gravel, gravel normal and lawn maps used by createGround. */
+/** Load the three maps from the package or a directory URL with or without a trailing slash. */
 export function loadTextures(base?: string | URL, anisotropy?: number): Promise<GroundTextures>
 
 /** A signed distance for a polygon on XZ; negative values are inside. */
@@ -482,19 +505,25 @@ export interface TransitionMask extends ScalarFunction {
 }
 export function transition(shape:SignedDistance, options?:Partial<Record<'width'|'ragged'|'spill'|'lip'|'erosion'|'seed',number>>):TransitionMask
 export type FieldWay = 'tractorTrack' | 'rutPools' | 'fieldRoad' | 'leafMud' | 'meadowTrack' | 'fieldPanels'
-export const groundPresets: Readonly<Record<FieldWay|'campGround'|'abandonedSlabRoad'|'gardenPath'|'rainyCobbles'|'autumnTrack'|'dryLake'|'lavaHeath'|'vineyardTrack', CreateSurfacesOptions>>
+type PresetName = FieldWay | 'campGround' | 'abandonedSlabRoad' | 'gardenPath' | 'rainyCobbles' | 'autumnTrack' | 'dryLake' | 'lavaHeath' | 'vineyardTrack'
+type GridPreset = 'tractorTrack' | 'rutPools' | 'leafMud' | 'meadowTrack'
+export const groundPresets: Record<GridPreset, CreateSurfacesOptions & WithImprints>
+  & Record<Exclude<PresetName, GridPreset | 'campGround'>, CreateSurfacesOptions & { imprints?: false }>
+  & { campGround: CampSurface }
 
 export interface CampOptions extends CreateGroundsOptions {
   masks?:Partial<Record<'burn'|'ash'|'mud'|'straw'|'chips',FieldValue>>
   burns?: readonly {position:XZPoint, radius:number}[]
 }
 export interface CampSurface extends CreateSurfacesOptions {
+  imprints: true
   grounds:import('./height.js').SampledGrounds
   bake(options?:import('./height.js').GroundBakeOptions):import('./height.js').GroundGrid
 }
 export function campGround(options?:CampOptions):CampSurface
 
-export function createGroundDepth(ground: SurfacesGround, options?: { quality?: 'low' | 'medium' | 'high' }): {
+/** Requires a regular surface mesh. Check ground.grid when the options are dynamic. */
+export function createGroundDepth(ground: SurfacesGround & Regular, options?: { quality?: QualityLevel }): {
   setEnabled(enabled: boolean): void
   invalidate(): void
   prepare(renderer: WebGLRenderer): void
@@ -523,6 +552,8 @@ export interface CreateLitterOptions extends Omit<CreateSurfacesOptions, 'layers
 }
 
 /** Settle procedural litter over a surface and retain its footing queries. */
+export function createLitter(options: CreateLitterOptions & WithImprints): SurfacesGround & WithGrid
+export function createLitter(options?: CreateLitterOptions & { imprints?: false }): SurfacesGround & Regular
 export function createLitter(options?: CreateLitterOptions): SurfacesGround
 
 export interface WaySample {
@@ -558,4 +589,4 @@ export interface WayProfile {
 export declare function createWays(options: WaysOptions): WayProfile
 
 export type StonePattern = 'fan' | 'segment' | 'river' | 'lanes' | 'rows' | 'yellow' | 'walk' | 'crazy'
-export function createStoneField(options?: Omit<CreateSurfacesOptions, 'layers' | 'centre' | 'imprints' | 'outcrops'> & {pattern?: StonePattern}): SurfacesGround
+export function createStoneField(options?: Omit<CreateSurfacesOptions, 'layers' | 'centre' | 'imprints' | 'outcrops'> & {pattern?: StonePattern}): SurfacesGround & Regular

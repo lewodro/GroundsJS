@@ -10,8 +10,8 @@
   "sideEffects": false,
   "types": "./src/index.d.ts",
   "exports": {
-    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" },
-    "./nodes": { "types": "./src/nodes/index.d.ts", "default": "./src/nodes/index.js" },
+    ".": { "types": "./src/index.d.ts", "grounds-assets": "./src/index.assets.js", "default": "./src/index.js" },
+    "./nodes": { "types": "./src/nodes/index.d.ts", "grounds-assets": "./src/nodes/index.assets.js", "default": "./src/nodes/index.js" },
     "./height": { "types": "./src/height.d.ts", "default": "./src/height.js" },
     "./paving": { "types": "./src/paving.d.ts", "default": "./src/paving.js" },
     "./paths": { "types": "./src/paths/index.d.ts", "default": "./src/paths/index.js" },
@@ -29,6 +29,7 @@
     "trailer": "node tools/trailer.mjs",
     "media": "node tools/media.mjs",
     "test": "node --test \"test/**/*.test.mjs\"",
+    "check:package": "node tools/check-package.mjs",
     "typecheck": "tsc --strict --noEmit --target es2022 --module nodenext test/nodes/types.ts"
   },
   "peerDependencies": { "three": ">=0.185.1 <0.189" },

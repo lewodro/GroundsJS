@@ -1,10 +1,12 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Changed loose litter to select its blade shader and retain bed-space grain coordinates.
 import { grain } from './grain.js'
 import { roots } from './roots.js'
 import { Color, DoubleSide, InstancedMesh, LOD, Matrix4, MeshStandardMaterial, Vector3 } from 'three'
 import { createSurfaces } from '../surfaces.js'
+import { ownerOf } from '../ownership.js'
 import { form, spineBend, forkAt, strawBend } from './forms.js'
 
 const beds = {
@@ -42,7 +44,8 @@ export function createLitter({bedType='autumn',seed=42,density=160,wind=0,pressu
   const slabDrift=bedType==='autumn' && layers.length===1 && (layers[0]?.surface??layers[0])==='slabs'
   const ground=createSurfaces({layers,weather:forest?null:undefined,size,centre,...surfaceOptions})
   const material=new MeshStandardMaterial({vertexColors:true,side:DoubleSide})
-  material.onBeforeCompile=grain
+  // The renderer passes itself as the second argument. These meshes use blade.
+  material.onBeforeCompile=shader=>grain(shader,false)
   const rootSeed=seed
   const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296)
   const [width,depth]=size, x0=centre[0]-width/2,z0=centre[1]-depth/2
@@ -290,6 +293,10 @@ export function createLitter({bedType='autumn',seed=42,density=160,wind=0,pressu
       const key=kind+variant+far
       if(!shapes.has(key)) shapes.set(key,form(kind,far,variant))
       const mesh=new InstancedMesh(shapes.get(key),material,items.length/recordSize)
+      // Keep the LOD at its bed-space tile centre for distance checks, while
+      // cancelling that offset on each mesh. Instance translations can then
+      // stay in ground coordinates for grain sampling without extra attributes.
+      mesh.position.set(-tx,0,-tz)
       mesh.castShadow=mesh.receiveShadow=true
       mesh.visible=!far
       if(far){
@@ -304,7 +311,7 @@ export function createLitter({bedType='autumn',seed=42,density=160,wind=0,pressu
         const angle=items[j+3],tilt=items[j+4],bankAngle=items[j+5]
         const length=items[j+6],squash=items[j+7],color=items[j+8]
         const light=items[j+9],width=items[j+10],crest=items[j+11]
-        matrix.makeRotationY(angle).multiply(pitch.makeRotationZ(tilt)).multiply(roll.makeRotationX(bankAngle)).scale(scale.set(length,length*squash,length*width)).setPosition(x-tx,y,z-tz)
+        matrix.makeRotationY(angle).multiply(pitch.makeRotationZ(tilt)).multiply(roll.makeRotationX(bankAngle)).scale(scale.set(length,length*squash,length*width)).setPosition(x,y,z)
         mesh.setMatrixAt(i,matrix)
         // Measure how much the finished pile overtops this piece.
         // Leave exposed crests untouched, shade the buried layers.
@@ -322,20 +329,30 @@ export function createLitter({bedType='autumn',seed=42,density=160,wind=0,pressu
   // Share the contact channel with scene props, including later replacements.
   const contact={shade(x,z){
     const u=Math.floor((x-x0)*64), v=Math.floor((z-z0)*64)
-    const h=heights[v*stride+u] || 0
+    if(u<0||u>=stride||v<0||v*stride>=heights.length) return 0
+    const h=heights[v*stride+u]
     return .78*h/(.004+h)
   }}
   const {setContacts}=ground
   ground.setContacts=inputs=>setContacts([...inputs,contact])
   ground.setContacts(options.contacts??[])
-  const {dispose,setWetness}=ground
+  const {setWetness,update}=ground
+  let lodScale=1
+  ground.update=(camera,seconds)=>{
+    update(camera,seconds)
+    // Three compares LOD distances in world metres.
+    const s=scale.setFromMatrixColumn(ground.group.matrixWorld,0).length()
+    if(s===lodScale) return
+    lodScale=s
+    for(const lod of levels) lod.levels[1].distance=3.6*s
+  }
   function wet(v){
     material.roughness=.91-.64*v
     material.color.setScalar(1-.48*v)
   }
   wet(ground.uniforms.gWet.value)
   ground.setWetness=v=>{setWetness(v);wet(ground.uniforms.gWet.value)}
-  ground.dispose=()=>{
+  ownerOf(ground.mesh.material).onRelease(()=>{
     for(const lod of levels){
       for(const child of lod.children) child.dispose()
       lod.removeFromParent()
@@ -343,7 +360,6 @@ export function createLitter({bedType='autumn',seed=42,density=160,wind=0,pressu
     for(const geo of shapes.values()) geo.dispose()
     releaseRoots?.()
     material.dispose()
-    dispose()
-  }
+  })
   return ground
 }

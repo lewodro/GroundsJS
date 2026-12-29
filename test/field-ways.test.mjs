@@ -10,6 +10,19 @@ import { createGrounds, createSurfaces, groundPresets } from '../src/index.js'
 const tractor = { points: [[0, -8], [0, 8]], tread: 'tractor', gauge: 1.55 }
 const car = { points: [[-8, .74], [8, .74]], tread: 'car', gauge: 1.48 }
 
+test('listing the preset names leaves terrain construction until first access', () => {
+  const names = Object.keys(groundPresets)
+  for (const name of ['tractorTrack', 'rutPools', 'fieldRoad', 'leafMud', 'meadowTrack', 'campGround']) {
+    assert.ok(names.includes(name))
+    assert.equal(typeof Object.getOwnPropertyDescriptor(groundPresets, name).get, 'function', name)
+    const first = groundPresets[name]
+    assert.equal(groundPresets[name], first)
+    assert.ok(first.grounds && Array.isArray(first.layers))
+  }
+  assert.deepEqual(Object.keys(groundPresets), names)
+  assert.equal({ ...groundPresets }.campGround, groundPresets.campGround)
+})
+
 test('each wheel has two opposed lug wings, interrupted deep cuts and raised banks', () => {
   const field = createGrounds({ paths: [tractor] })
   for (const side of [-1, 1]) {
@@ -585,11 +598,12 @@ test('a fractured corner is lower underfoot and the joint beds retain moss and f
         const x = ((i + .5) / width - .5) * preset.size[0]
         const z = ((j + .5) / height - .5) * preset.size[1]
         const d = preset.weather.edge(x, z)
+        const growth = data[k]
         if (d < .018) {
-          if (data[k] > .28) moss++
+          if (growth > .28) moss++
           if (data[k + 1] > .22) soil++
-          if (data[k] < .1) open++
-        } else if (d > .20 && data[k] > .20) outside++
+          if (growth < .1) open++
+        } else if (d > .20 && growth > .20) outside++
       }
     }
     assert(moss > 100 && soil > 100 && open > 20 && outside < 10)

@@ -40,11 +40,15 @@ function close() {
 }
 ```
 
-All lengths are metres. The square is centred at world zero. X varies fastest in each field array. Use `index(x,z)` for the nearest cell. `depth` measures mobile mud, `solid` the signed bed change, `wet` recent flooding and `u,v` horizontal velocity in m/s. Source rates are m³/s. Change `inlet.rate` to stop or resume supply. The default substrate is flat. Stamp the substrate before stepping. The solver samples stamps each tick and returns the combined height, normal and wetness through `flow.at` and `flow.surfaceAt`. Optional `attach()` installs these queries on a writable bed until detached. Use one overlay per bed. The original stamp history remains separate. Render the flow mesh in the patch, avoiding overlapping substrate meshes. Its resolution limits how well it shows narrow cuts.
+All lengths are metres. The square is centred at the local origin. X varies fastest in each field array. Use `index(x,z)` for the nearest cell. `depth` measures mobile mud, `solid` the signed bed change, `wet` recent flooding and `u,v` horizontal velocity in m/s. Source rates are m³/s. Change `inlet.rate` to stop or resume supply. The default substrate is flat. Stamp the substrate before stepping. The solver samples stamps each tick and returns the combined height, normal and wetness through `flow.at` and `flow.surfaceAt`. Optional `attach()` installs these queries on a writable bed until detached. Use one overlay per bed. The original stamp history remains separate. Render the flow mesh in the patch, avoiding overlapping substrate meshes. Its resolution limits how well it shows narrow cuts.
 
 Bodies take kind, X, Z, length, radius and optional angle in radians from +X towards +Z. Set `held` and write X, Z and angle before each step for a moving obstacle. Clear it to release. Add returns null at capacity (4096 by default). The optional `onImpact(a,b)` reports fast contact and `onImmersion(body,depth)` reports first half-radius immersion. A host can use those events to trigger sound or spray.
 
-One view per field. WebGL 2 needs EXT_color_buffer_float and OES_texture_float_linear. Without a view the same CPU simulation and queries work headlessly. Keep the output object for repeated probes. Grids, instance buffers, phase fields and scratch vectors are reused. Creating bodies, sources or probes allocates. Three and browser allocations have not been profiled.
+Use one view per field. You can move, rotate and uniformly scale the view group. Use a positive scale on the group and its parents. The simulation, debris and probes use group coordinates.
+
+`createFlowView(flow, renderer)` and the numeric third argument keep the built-in daylight. To light the surface from the scene, use `createFlowView(flow, renderer, { light: 'scene', side: flow.resolution })`. The optional `side` sets the render grid just like the numeric argument. Both backends use the first visible shadow-casting directional light in scene order, falling back to the first visible directional light. They add all ambient lights and up to eight more directional, hemisphere, point or spot lights as diffuse fill. Camera layers apply. If the scene has only an environment map, area lights or no supported lights, the view warns once and uses daylight. A visible light with zero intensity still counts.
+
+WebGL 2 needs EXT_color_buffer_float and OES_texture_float_linear. Without a view the same CPU simulation and queries work headlessly. Keep the output object for repeated probes. Grids, instance buffers, phase fields and scratch vectors are reused. Creating bodies, sources or probes allocates. Three and browser allocations have not been profiled.
 
 ## Channel and contact model
 
@@ -69,7 +73,7 @@ After `surface.update()`, bind `surface.surfaceMap` as a sampler for a host shad
 
 ```glsl
 float n = float(textureSize(surfaceMap, 0).x);
-vec2 uv = vec2(.5) + (worldXZ / size) * (1. - 1. / n);
+vec2 uv = vec2(.5) + (localXZ / size) * (1. - 1. / n);
 float y = texture(surfaceMap, uv).r;
 ```
 
@@ -77,7 +81,7 @@ The mesh, floating wood and tracer colour and shadow passes use this same recons
 
 ### Rendering and debris
 
-The render lattice has four subdivisions per solver interval on each axis. An eleven-sample longitudinal filter and displaced rolls round the channel front. Backtraced material coordinates carry displaced folds, pressure wrinkles and three scales of normal detail. Two phases reset half a cycle apart over 1.2 s. The bank material samples wet history to darken exposed soil and flatten grass. GroundsJS sand, rammed earth, loose stones and lawn blades share the gully height function. A side sun casts shadow maps over the banks, wood and flow.
+The display mesh has four subdivisions per render cell, up to 1024 segments per axis. This limit leaves the solver and texture resolutions unchanged. An eleven-sample longitudinal filter and displaced rolls round the channel front. Backtraced material coordinates carry displaced folds, pressure wrinkles and three scales of normal detail. Two phases reset half a cycle apart over 1.2 s. The bank material samples wet history to darken exposed soil and flatten grass. GroundsJS sand, rammed earth, loose stones and lawn blades share the gully height function. A side sun casts shadow maps over the banks, wood and flow.
 
 Large capsules use spatial bins with stable contact order. A jam slows wood and adds pressure head. Contact with trapped wood supports layers up to 68 cm above the flotation height. Twigs test one obstacle per cell and can snag on held trunks for up to 3.32 seconds. Moving or releasing the trunk frees the snag. Small surface clasts follow selected tracers. This approximates stacking and break-through. Crossed branches can overlap, a rapid drag can skip cells and a trunk spanning two banks can bridge the bed. The method does not solve fracture or full 3D rigid-body dynamics.
 

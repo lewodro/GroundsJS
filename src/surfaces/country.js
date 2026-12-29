@@ -1,6 +1,7 @@
 // GroundsJS, https://github.com/maxliebscher/GroundsJS
 // SPDX-FileCopyrightText: 2026 Max Liebscher
 // SPDX-License-Identifier: Apache-2.0
+// Updated baked colour, packed clay data and the direction of pebble shading.
 import { flakes } from './earth.js'
 import { fissure, shrinkage, stripping } from './earth-clay.js'
 import { reg } from './earth-reg.js'
@@ -230,7 +231,7 @@ function stones([name, title, pitch, palette]) {
       float shoulder=smoothstep(.02,.26,bakedPixel.a)*(1.-smoothstep(.51,.89,bakedPixel.a));
       float resolved=1.-smoothstep(.008,.047,gFp);
       s.slope=mix(s.slope,clamp(dome,vec2(-.92),vec2(.92)),resolved*.83);
-      float lee=smoothstep(-.06,.43,-dot(s.slope,gSun.xz));
+      float lee=smoothstep(-.06,.43,-dot(s.slope,gSunL.xz));
       s.lit*=1.-.53*lee*shoulder*resolved;
       s.rough-=.21*crown*shoulder*resolved;
 #endif
@@ -421,7 +422,8 @@ function trail(name, title) {
         vec2 below=p-.023*gV.xz;
         vec3 silt=gTex(below*.39,.39);
         // Refract two oblique scales through the unique snow and dirt field.
-        vec2 shift=vec2(bakedPixel.r,stain.b);
+        // The dirt mask uses the original red channel as a noise offset.
+        vec2 shift=vec2(sqrt(bakedPixel.r),stain.b);
         vec3 gritBed=gTex(mat2(.8,.6,-.6,.8)*below*5.91+.64*silt.gb+.46*shift,5.91);
         vec3 dust=gTex(mat2(.3846,-.9231,.9231,.3846)*below*11.37+.4*shift,11.37);
         float trapped=smoothstep(.58,.8,silt.r*.26+gritBed.b*.43+dust.g*.31+.17*bank-.045);
@@ -434,7 +436,7 @@ function trail(name, title) {
         vec3 score=gTex(vec2(22.*p.x-1.42*p.y+.17*stain.r,.77*p.y),1.2);
         float scratch=smoothstep(.64,.86,score.g)*smoothstep(.46,.79,grit.b);
         vec3 ice=mix(under,vec3(.94,.95,.94),min(1.,.31*grit.b+.8*bubble+.39*scratch));
-        vec3 snow=bakedPixel.rgb*bakedPixel.rgb*(.88+.1*dust.g);
+        vec3 snow=bakedPixel.rgb*(.88+.1*dust.g);
         s.colour=mix(ice,snow,bank);
         s.rough=mix(.104+.17*scratch+.113*silt.b,.68,bank);
         s.slope=(grit.gb-.5)*(.084+.32*bank)+(silt.rb-.5)*.084;
@@ -564,7 +566,7 @@ const clay = baked(
     return { ...pigment((signed << 16) | (Math.round(width * 32000) << 8) | tone, 1, -0.015 * depth), coverage: d }
   },
   {
-    material: 'earth',
+    dataMap: true, material: 'earth',
     finish: `
     float aa=clamp(.65*gFp,.00045,.009);
     float d=max(abs(bakedPixel.r-.502)*.0562,.028*bakedPixel.a-.0033);

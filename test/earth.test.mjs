@@ -6,6 +6,13 @@ import { surge } from '../src/surfaces/earth-volcanic.js'
 import { basin, bloom, saltWash, screeLoad, ditch, shear, swale, floodplain, runoff, condensate, windRib, vents } from '../src/surfaces/earth-beds.js'
 import { bankSkin, earth } from '../src/surfaces/earth.js'
 
+test('volcanic cell contrast fades by half a cell per pixel', () => {
+  const { glsl } = getSurface('volcanic')
+  for (const frequency of ['13.4', '19.']) {
+    assert.ok(glsl.includes('smoothstep(.25,.5,gFp*' + frequency + ')'))
+  }
+})
+
 test('earth profiles preserve footing, material and weather queries across quality changes', () => {
   for (const surface of earth) {
     const ground = createSurfaces({
